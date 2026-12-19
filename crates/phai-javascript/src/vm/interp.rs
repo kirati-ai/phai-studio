@@ -897,7 +897,9 @@ impl Agent {
             _ if construct_this.is_some() => ThisState::Initialized(Value::Object(construct_this.unwrap())),
             ThisMode::Strict => ThisState::Initialized(this),
             ThisMode::Global => match this {
-                Value::Undefined | Value::Null => ThisState::Initialized(Value::Object(self.vm.realm.global_object)),
+                // OrdinaryCallBindThis (10.2.1.2) step 6.a: the global environment's [[GlobalThisValue]],
+                // which a host may have set apart from the global object.
+                Value::Undefined | Value::Null => ThisState::Initialized(self.resolve_this(self.vm.realm.global_env)?),
                 Value::Object(_) => ThisState::Initialized(this),
                 other => ThisState::Initialized(Value::Object(self.to_object(other)?)),
             },

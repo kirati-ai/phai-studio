@@ -11,6 +11,7 @@
 //! - [`runtime`] (จ1): values, objects and shapes, the conversions of chapter 7, and the heap
 //!   with its garbage collector.
 //! - [`bigint`]: the BigInt type's arithmetic (6.1.6.2).
+//! - [`host`] (จ7): objects and functions a program gives its scripts.
 //!
 //! ```
 //! let program = phai_javascript::parse_script("let x = 1 + 2;", &Default::default()).unwrap();
@@ -22,6 +23,7 @@ pub mod ast;
 pub mod bigint;
 pub mod builtins;
 pub mod error;
+pub mod host;
 pub mod intl;
 pub mod lexer;
 pub mod parser;

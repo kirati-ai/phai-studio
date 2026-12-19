@@ -269,6 +269,8 @@ pub struct Agent {
     /// The host's default locale (ECMA-402 6.2.4 DefaultLocale), a BCP 47 tag; Thai unless the
     /// host sets another (one this engine has no data for falls back to Thai).
     pub default_locale: String,
+    /// What the host gave the agent (host.rs).
+    pub host: crate::host::HostState,
 }
 
 impl Default for Agent {
@@ -398,6 +400,10 @@ impl Drop for Agent {
     /// Its Atomics.waitAsync waiters leave the waiter list every agent shares.
     fn drop(&mut self) {
         crate::builtins::atomics::forget_waiters(self);
+        // Host values are told their objects are gone, as after a collection.
+        for (o, host) in self.heap.take_hosts() {
+            host.finalize(o);
+        }
     }
 }
 
@@ -473,6 +479,7 @@ impl Agent {
             regex_step_limit: crate::regex_engine::MAX_STEPS,
             regexp_legacy_caps: std::collections::HashMap::new(),
             default_locale: "th-TH".to_string(),
+            host: Default::default(),
         };
         agent.finish_realm();
         agent
@@ -632,8 +639,9 @@ impl Agent {
         match v {
             Value::Object(o) => matches!(
                 self.heap.obj(o).kind,
-                ObjectKind::Native(_) | ObjectKind::Function(_) | ObjectKind::BoundFunction(_) | ObjectKind::Closure(_)
-            ) || matches!(&self.heap.obj(o).kind, ObjectKind::Proxy(p) if p.callable),
+                ObjectKind::Native(_) | ObjectKind::Function(_) | ObjectKind::BoundFunction(_) | ObjectKind::Closure(_) | ObjectKind::HostFunction(_)
+            ) || matches!(&self.heap.obj(o).kind, ObjectKind::Host(h) if h.callable)
+                || matches!(&self.heap.obj(o).kind, ObjectKind::Proxy(p) if p.callable),
             _ => false,
         }
     }
@@ -646,6 +654,8 @@ impl Agent {
                 ObjectKind::Function(f) => f.constructible,
                 ObjectKind::BoundFunction(b) => b.constructor,
                 ObjectKind::Proxy(p) => p.constructor,
+                ObjectKind::HostFunction(f) => f.constructor,
+                ObjectKind::Host(h) => h.constructor,
                 _ => false,
             },
             _ => false,
@@ -704,6 +714,11 @@ impl Agent {
                 return self.proxy_call(o, this, args);
             }
         }
+        if let Value::Object(o) = f {
+            if let Some(r) = self.host_call(o, this, args, None) {
+                return r;
+            }
+        }
         let native = match f {
             Value::Object(o) => match &self.heap.obj(o).kind {
                 ObjectKind::Native(n) => Some(*n),
@@ -758,6 +773,11 @@ impl Agent {
         if self.is_proxy(o) {
             return self.proxy_construct(o, args, new_target.unwrap_or(o));
         }
+        if let Some(r) = self.host_call(o, Value::Undefined, args, Some(new_target.unwrap_or(o))) {
+            let v = r?;
+            // 10.2.2 step 10's check, for a host's constructor: it must give an object.
+            return if v.as_object().is_some() { Ok(v) } else { Err(self.type_error("the constructor did not return an object")) };
+        }
         let ObjectKind::Native(n) = self.heap.obj(o).kind else { unreachable!() };
         if self.native_depth >= MAX_NATIVE_DEPTH {
             return Err(self.range_error("too much recursion"));
@@ -804,8 +824,16 @@ impl Agent {
 
     /// Collects now, keeping the realm, the persistent roots and `roots`.
     pub fn collect(&mut self, roots: &[Value]) {
-        let own = self.own_roots();
+        let mut own = self.own_roots();
+        let mut ids = Vec::new();
+        for (_, tracer) in &self.host.tracers {
+            tracer(&mut crate::host::Tracer { out: &mut own, ids: &mut ids });
+        }
+        self.heap.resolve_ids(&mut ids, &mut own);
         self.heap.collect(roots, &mut |work| work.extend_from_slice(&own));
+        for (o, host) in std::mem::take(&mut self.heap.dead_hosts) {
+            host.finalize(o);
+        }
     }
 
     fn own_roots(&self) -> Vec<Handle> {

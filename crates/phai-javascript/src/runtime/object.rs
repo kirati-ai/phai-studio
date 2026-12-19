@@ -182,6 +182,9 @@ pub enum ObjectKind {
     Temporal(Box<crate::builtins::temporal::TemporalData>),
     /// A module namespace exotic object (10.4.6).
     Namespace(Box<crate::vm::module::NamespaceData>),
+    /// An object of the host holding a Rust value, and a function of the host (host.rs).
+    Host(Box<crate::host::HostData>),
+    HostFunction(Box<crate::host::HostFunctionData>),
 }
 
 /// [[BoundTargetFunction]], [[BoundThis]], [[BoundArguments]] (10.4.1); `constructor` is
@@ -285,6 +288,12 @@ impl ObjectData {
             ObjectKind::RegExpStringIter(i) => i.trace(out),
             ObjectKind::Closure(c) => {
                 for v in &c.slots {
+                    v.trace(out);
+                }
+            }
+            // A host object's own references are named by its value (Heap::mark).
+            ObjectKind::HostFunction(f) => {
+                for v in &f.slots {
                     v.trace(out);
                 }
             }

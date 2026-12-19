@@ -145,6 +145,8 @@ pub struct Heap {
     /// FinalizationRegistries with held values waiting for their cleanup job (the agent queues
     /// one job for each).
     pub(crate) finalize: Vec<ObjRef>,
+    /// Host objects the last collection freed: the agent tells each value once the heap is whole.
+    pub(crate) dead_hosts: Vec<(ObjRef, std::rc::Rc<dyn crate::host::HostObject>)>,
     /// The most bytes the live cells may hold (about); `None`: no limit.
     pub limit_bytes: Option<usize>,
     /// Cells made so far: the next cell's birth.
@@ -172,6 +174,7 @@ impl Heap {
             atoms: HashMap::new(),
             stats: GcStats::default(),
             finalize: Vec::new(),
+            dead_hosts: Vec::new(),
             limit_bytes: None,
             serial: 0,
             nested: Vec::new(),
@@ -235,6 +238,20 @@ impl Heap {
             Some(s) if s.gen == h.gen && !matches!(s.cell, Cell::Free(_)) => &mut s.cell,
             _ => panic!("stale handle {:?}", h),
         }
+    }
+
+    /// Every live host object, taken out of its cell (the agent is being dropped).
+    pub(crate) fn take_hosts(&mut self) -> Vec<(ObjRef, std::rc::Rc<dyn crate::host::HostObject>)> {
+        let mut out = std::mem::take(&mut self.dead_hosts);
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            if let Cell::Object(o) = &mut slot.cell {
+                if matches!(o.kind, ObjectKind::Host(_)) {
+                    let ObjectKind::Host(d) = std::mem::replace(&mut o.kind, ObjectKind::Ordinary) else { unreachable!() };
+                    out.push((ObjRef(Handle { index: i as u32, gen: slot.gen }), d.host));
+                }
+            }
+        }
+        out
     }
 
     /// Whether `h` still names a live cell (false once it has been collected).
@@ -332,6 +349,7 @@ impl Heap {
         let epoch = self.stats.collections + 1;
         let mut waiting: HashMap<Handle, Vec<Handle>> = HashMap::new();
         let mut entries: Vec<(Handle, Value)> = Vec::new();
+        let mut ids: Vec<(u32, u32, u32)> = Vec::new();
         while let Some(h) = work.pop() {
             let Some(slot) = self.slots.get_mut(h.index as usize) else { continue };
             if slot.gen != h.gen || slot.mark || matches!(slot.cell, Cell::Free(_)) {
@@ -339,10 +357,17 @@ impl Heap {
             }
             slot.mark = true;
             slot.cell.trace(&mut work, epoch);
+            let mut host = None;
             if let Cell::Object(o) = &slot.cell {
-                if let ObjectKind::WeakMap(d) = &o.kind {
-                    entries.extend(d.map.iter().map(|(k, v)| (*k, *v)));
+                match &o.kind {
+                    ObjectKind::WeakMap(d) => entries.extend(d.map.iter().map(|(k, v)| (*k, *v))),
+                    ObjectKind::Host(d) => host = Some(d.host.clone()),
+                    _ => {}
                 }
+            }
+            if let Some(host) = host {
+                host.trace(&mut crate::host::Tracer { out: &mut work, ids: &mut ids });
+                self.resolve_ids(&mut ids, &mut work);
             }
             if !waiting.is_empty() {
                 if let Some(values) = waiting.remove(&h) {
@@ -360,6 +385,15 @@ impl Heap {
                 } else {
                     waiting.entry(k).or_default().extend(vs);
                 }
+            }
+        }
+    }
+
+    /// The cells a host named by the bits it kept (`host::Tracer::id`), as handles.
+    pub(crate) fn resolve_ids(&self, ids: &mut Vec<(u32, u32, u32)>, out: &mut Vec<Handle>) {
+        for (index, gen_low, gen_bits) in ids.drain(..) {
+            if let Some(v) = self.find(index, gen_low, gen_bits) {
+                v.trace(out);
             }
         }
     }
@@ -453,7 +487,10 @@ impl Heap {
                 live += 1;
                 live_bytes += cell_bytes(&slot.cell);
             } else {
-                slot.cell = Cell::Free(free_head);
+                let dead = std::mem::replace(&mut slot.cell, Cell::Free(free_head));
+                if let Cell::Object(ObjectData { kind: ObjectKind::Host(d), .. }) = dead {
+                    self.dead_hosts.push((ObjRef(Handle { index: i as u32, gen: slot.gen }), d.host));
+                }
                 slot.gen = slot.gen.wrapping_add(1);
                 free_head = i as u32;
                 freed += 1;

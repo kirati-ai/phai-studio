@@ -122,12 +122,13 @@ fn deep_graphs_do_not_grow_the_stack() {
         let body = if i + 1 < 1000 { format!("export {{ r }} from 'r{}';", i + 1) } else { "export const r = 'end';".to_string() };
         files.push((format!("r{i}"), body));
     }
-    let refs: Vec<(&str, &str)> = files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let mut a = agent_with(&refs);
     let t = std::time::Instant::now();
     std::thread::Builder::new()
         .stack_size(1 << 20)
         .spawn(move || {
+            // An agent stays on the thread that made it (host.rs).
+            let refs: Vec<(&str, &str)> = files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let mut a = agent_with(&refs);
             run(&mut a, "import { v } from 'm0'; import { r } from 'r0'; log.push(v, r);");
             assert_eq!(log(&mut a), "4999,end");
         })

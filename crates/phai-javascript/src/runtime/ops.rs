@@ -104,6 +104,9 @@ impl Agent {
         if self.is_proxy(o) {
             return self.proxy_get_prototype_of(o);
         }
+        if let Some(h) = self.host_exotic(o) {
+            return h.exotic().expect("an exotic host object").get_prototype_of(self, o);
+        }
         Ok(self.heap.obj(o).proto)
     }
 
@@ -112,38 +115,49 @@ impl Agent {
         if self.is_proxy(o) {
             return self.proxy_set_prototype_of(o, v);
         }
+        if let Some(h) = self.host_exotic(o) {
+            return h.exotic().expect("an exotic host object").set_prototype_of(self, o, v);
+        }
+        Ok(self.ordinary_set_prototype_of(o, v))
+    }
+
+    /// OrdinarySetPrototypeOf (10.1.2.1) on the stored [[Prototype]]; %Object.prototype%'s is fixed.
+    pub(crate) fn ordinary_set_prototype_of(&mut self, o: ObjRef, v: Option<ObjRef>) -> bool {
         let current = self.heap.obj(o).proto;
         if v == current {
-            return Ok(true);
+            return true;
         }
         // Every realm's %Object.prototype% is an immutable prototype exotic object (10.4.7).
         if o == self.intrinsics.object_prototype
             || self.realms.iter().flatten().any(|r| r.intrinsics.object_prototype == o)
         {
-            return Ok(false);
+            return false;
         }
         if !self.heap.obj(o).extensible {
-            return Ok(false);
+            return false;
         }
-        // No cycles: walk from v; a Proxy stops the walk (step 8.c.i).
+        // No cycles: walk from v; a Proxy or an exotic host object stops the walk (step 8.c.i).
         let mut p = v;
         while let Some(x) = p {
             if x == o {
-                return Ok(false);
+                return false;
             }
-            if self.is_proxy(x) {
+            if self.is_proxy(x) || self.host_exotic(x).is_some() {
                 break;
             }
             p = self.heap.obj(x).proto;
         }
         self.heap.obj_mut(o).proto = v;
-        Ok(true)
+        true
     }
 
     /// OrdinaryIsExtensible (10.1.3.1).
     pub fn is_extensible(&mut self, o: ObjRef) -> JsResult<bool> {
         if self.is_proxy(o) {
             return self.proxy_is_extensible(o);
+        }
+        if let Some(h) = self.host_exotic(o) {
+            return h.exotic().expect("an exotic host object").is_extensible(self, o);
         }
         Ok(self.heap.obj(o).extensible)
     }
@@ -152,6 +166,9 @@ impl Agent {
     pub fn prevent_extensions(&mut self, o: ObjRef) -> JsResult<bool> {
         if self.is_proxy(o) {
             return self.proxy_prevent_extensions(o);
+        }
+        if let Some(h) = self.host_exotic(o) {
+            return h.exotic().expect("an exotic host object").prevent_extensions(self, o);
         }
         // 10.4.5.x: a typed array whose length can still change cannot be made non-extensible.
         if crate::builtins::typed::is_typed_array(self, o) && !crate::builtins::typed::is_fixed_length(self, o) {
@@ -168,10 +185,21 @@ impl Agent {
         if self.is_proxy(o) {
             return self.proxy_get_own_property(o, key);
         }
+        if let Some(h) = self.host_exotic(o) {
+            return h.exotic().expect("an exotic host object").get_own_property(self, o, key);
+        }
         if self.is_namespace_key(o, key) {
             return self.namespace_own(o, key);
         }
-        Ok(self.own_property(o, key))
+        self.own_or_resolved(o, key)
+    }
+
+    /// The own property, a host object asked to make it when it is not there yet (host.rs).
+    fn own_or_resolved(&mut self, o: ObjRef, key: PropertyKey) -> JsResult<Option<PropertyDescriptor>> {
+        match self.own_property(o, key) {
+            None if self.host_resolve(o, key)? => Ok(self.own_property(o, key)),
+            d => Ok(d),
+        }
     }
 
     /// The parameter a mapped arguments object's index reads and writes (10.4.4): its
@@ -244,6 +272,10 @@ impl Agent {
         if self.is_proxy(o) {
             return self.proxy_define_own_property(o, key, desc);
         }
+        if let Some(h) = self.host_exotic(o) {
+            return h.exotic().expect("an exotic host object").define_own_property(self, o, key, desc);
+        }
+        self.own_or_resolved(o, key)?;
         if self.is_namespace_key(o, key) {
             return self.namespace_define(o, key, desc);
         }
@@ -480,13 +512,16 @@ impl Agent {
             if self.is_proxy(x) {
                 return self.proxy_has(x, key);
             }
+            if let Some(h) = self.host_exotic(x) {
+                return h.exotic().expect("an exotic host object").has_property(self, x, key);
+            }
             if self.is_namespace_key(x, key) {
                 return Ok(self.namespace_has(x, key));
             }
             if let Some(idx) = crate::builtins::typed::numeric_key(self, x, key) {
                 return Ok(crate::builtins::typed::valid_index(self, x, idx).is_some());
             }
-            if self.own_property(x, key).is_some() {
+            if self.own_or_resolved(x, key)?.is_some() {
                 return Ok(true);
             }
             at = self.get_prototype_of(x)?;
@@ -501,13 +536,16 @@ impl Agent {
             if self.is_proxy(x) {
                 return self.proxy_get(x, key, receiver);
             }
+            if let Some(h) = self.host_exotic(x) {
+                return h.exotic().expect("an exotic host object").get(self, x, key, receiver);
+            }
             if self.is_namespace_key(x, key) {
                 return Ok(self.namespace_get(x, key)?.unwrap_or(Value::Undefined));
             }
             if let Some(idx) = crate::builtins::typed::numeric_key(self, x, key) {
                 return Ok(crate::builtins::typed::get_element(self, x, idx));
             }
-            if let Some(d) = self.own_property(x, key) {
+            if let Some(d) = self.own_or_resolved(x, key)? {
                 if d.is_data() {
                     return Ok(d.value.unwrap_or(Value::Undefined));
                 }
@@ -528,6 +566,9 @@ impl Agent {
             if self.is_proxy(at) {
                 return self.proxy_set(at, key, v, receiver);
             }
+            if let Some(h) = self.host_exotic(at) {
+                return h.exotic().expect("an exotic host object").set(self, at, key, v, receiver);
+            }
             // 10.4.6.9: a namespace's [[Set]] is always false.
             if self.namespace_data(at).is_some() {
                 return Ok(false);
@@ -546,7 +587,7 @@ impl Agent {
                     return Ok(true);
                 }
             }
-            if let Some(d) = self.own_property(at, key) {
+            if let Some(d) = self.own_or_resolved(at, key)? {
                 break d;
             }
             match self.get_prototype_of(at)? {
@@ -554,6 +595,11 @@ impl Agent {
                 None => break PropertyDescriptor::data(Value::Undefined, true, true, true),
             }
         };
+        self.set_with_own_descriptor(own, key, v, receiver)
+    }
+
+    /// OrdinarySetWithOwnDescriptor (10.1.9.2) from step 2, the property found.
+    pub(crate) fn set_with_own_descriptor(&mut self, own: PropertyDescriptor, key: PropertyKey, v: Value, receiver: Value) -> JsResult<bool> {
         if own.is_data() {
             if own.writable != Some(true) {
                 return Ok(false);
@@ -581,13 +627,16 @@ impl Agent {
         if self.is_proxy(o) {
             return self.proxy_delete(o, key);
         }
+        if let Some(h) = self.host_exotic(o) {
+            return h.exotic().expect("an exotic host object").delete(self, o, key);
+        }
         if self.is_namespace_key(o, key) {
             return Ok(!self.namespace_has(o, key));
         }
         if let Some(idx) = crate::builtins::typed::numeric_key(self, o, key) {
             return Ok(crate::builtins::typed::valid_index(self, o, idx).is_none());
         }
-        let Some(d) = self.own_property(o, key) else { return Ok(true) };
+        let Some(d) = self.own_or_resolved(o, key)? else { return Ok(true) };
         if d.configurable == Some(true) {
             self.heap.own_remove(o, key);
             // 10.4.4.5: a deleted index is unmapped.
@@ -603,6 +652,10 @@ impl Agent {
         if self.is_proxy(o) {
             return self.proxy_own_keys(o);
         }
+        if let Some(h) = self.host_exotic(o) {
+            return h.exotic().expect("an exotic host object").own_keys(self, o);
+        }
+        self.host_enumerate(o)?;
         if self.namespace_data(o).is_some() {
             // 10.4.6.11: the exports, then the symbol keys.
             let mut keys = self.namespace_keys(o);

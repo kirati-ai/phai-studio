@@ -459,13 +459,13 @@ fn recurse(a: &mut Agent, this: Value, _args: &[Value], _nt: Option<ObjRef>) -> 
 
 #[test]
 fn runaway_recursion_is_a_range_error() {
-    let mut a = Agent::new();
-    let f = a.new_native_function(recurse, "me", 0, false);
-    let o = a.new_plain_object();
-    set(&mut a, o, "me", Value::Object(f));
     let r = std::thread::Builder::new()
         .stack_size(8 << 20)
-        .spawn(move || {
+        .spawn(|| {
+            let mut a = Agent::new();
+            let f = a.new_native_function(recurse, "me", 0, false);
+            let o = a.new_plain_object();
+            set(&mut a, o, "me", Value::Object(f));
             let e = a.call(Value::Object(f), Value::Object(o), &[]).unwrap_err();
             let proto = a.get_prototype_of(e.as_object().unwrap()).unwrap();
             proto == Some(a.intrinsics.range_error_prototype)

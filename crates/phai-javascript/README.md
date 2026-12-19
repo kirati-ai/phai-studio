@@ -70,6 +70,41 @@ the parser about 10 KiB in a debug build, so the default holds some 40 levels.
   them), Call and Construct, thrown errors (`type_error`, `range_error`). Built-ins calling one
   another past 2000 deep end in a RangeError, not a stack overflow.
 
+## A program's own objects in scripts (`host`)
+
+Any program can run scripts over its own data; nothing in `host` knows what the program is.
+
+```rust
+use phai_javascript::{host::HostObject, runtime::{Agent, Value}};
+use std::rc::Rc;
+
+struct Till { open: bool }
+impl HostObject for Till {}
+
+let mut agent = Agent::new();
+let proto = agent.new_plain_object();
+let is_open = Rc::new(|a: &mut Agent, c: &phai_javascript::host::HostCall| match a.host_value::<Till>(c.this) {
+    Some(t) => Ok(Value::Bool(t.open)),
+    None => Err(a.type_error("not a Till")),
+});
+assert!(agent.define_host_accessor(proto, "open", is_open, None).is_ok());
+let till = agent.new_host_object(Some(proto), Rc::new(Till { open: true }));
+let (global, key) = (agent.global_object(), agent.key("till"));
+assert!(agent.create_data_property_or_throw(global, key, Value::Object(till)).is_ok());
+assert!(matches!(agent.eval_script("till.open"), Ok(Value::Bool(true))));
+```
+
+- `new_host_function`, `define_host_method`, `define_host_accessor`: Rust closures a script calls or constructs.
+- `HostObject`: what an object of the host's does: `trace` (values it keeps alive), `resolve` and `enumerate`
+  (properties made when first asked for), `call`, `finalize` (the object was collected).
+- `HostExotic`: an object that answers the internal methods itself, as a Proxy with its handler in Rust.
+- `attach_host` makes a realm's global object the host's; `set_global_this` gives the realm another `this`.
+- `add_root_tracer`: a host that keeps many values names them itself at each collection.
+- `examples/host_object.rs` is a whole small program; `tests/host.rs` shows each rule.
+
+An agent stays on the thread that made it. A value held only in Rust while a script is called from outside any script must be rooted. Not here yet: the
+host's own job queue, asynchronous module loading, structured clone, freeing a realm.
+
 ## Safe on any input
 
 - Deep nesting ends in a SyntaxError, never a stack overflow (the parser measures its stack).
