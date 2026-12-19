@@ -95,7 +95,7 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 
 การแปลงทั้งหมด (ตัวอ่าน, ตัวเขียน, ฐานข้อมูล, แพลตฟอร์ม, ขั้น PHS-ก1 ถึง PHS-ก5) อยู่ใน `phai-phs/docs/convert-blueprint.md` ส่วนของ Studio คือทางเข้า:
 
-- **File > Import > เว็บ PHP...** และ **Tools > แปลงเว็บ PHP...** เปิดหน้าต่างของตัวแปลง: ฟอร์มเดียวของตระกูล `apps/studio/src/php_convert.phf` (`_ui.rs` Studio เขียน)
+- **File > Import > เว็บ PHP...** และ **Tools > PHS Converter...** เปิดหน้าต่างของตัวแปลง: ฟอร์มเดียวของตระกูล `apps/studio/src/php_convert.phf` (`_ui.rs` Studio เขียน)
   ซึ่ง `phai-converter` ของ phai-phs เปิดเดี่ยว ๆ ด้วยฟอร์มเดียวกัน ไม่มีหน้าต่างที่สอง; `phai-studio --php-convert FOLDER` เปิดตรงนั้นเลย
 - หน้าต่างรัน `phs convert` / `phs convert-db` เบื้องหลัง แสดงทีละบรรทัด หยุดได้ ปิดหน้าต่างแล้วไม่ทิ้งงานค้าง; รหัสผ่านของฐานข้อมูลส่งทาง environment เท่านั้น
 - แปลงเสร็จ Studio เปิดโปรเจกต์ที่ได้ (`.phj`) และ "เปิดรายงาน" เปิด `CONVERT.md` ใน Studio

@@ -1,4 +1,4 @@
-//! PhpConvert: Tools > Convert a PHP Site... (the owner, 2026-12-13: "เขียนเป็น form ไว้เป็น tools ด้วยนะ").
+//! PhpConvert: Tools > PHS Converter... (the owner, 2026-12-13: "เขียนเป็น form ไว้เป็น tools ด้วยนะ").
 //! The window is php_convert.phf (php_convert_ui.rs, written by Studio); here is what it does: it runs
 //! phai-phs's `phs convert` (and `phs convert-db` when the database goes too) in the background and
 //! shows what they print, line by line, as they print it. Nothing of the site is changed: the PHP

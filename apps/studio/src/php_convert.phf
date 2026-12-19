@@ -1,5 +1,5 @@
 # Phai Studio form - docs/phaiform.md
-# Tools > Convert a PHP Site...: phs convert and phs convert-db (phai-phs) from a window
+# Tools > PHS Converter...: phs convert and phs convert-db (phai-phs) from a window
 # (the owner, 2026-12-13: "เขียนเป็น form ไว้เป็น tools ด้วยนะ"); its code is php_convert.rs.
 format = 1
 

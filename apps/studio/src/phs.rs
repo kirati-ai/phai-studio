@@ -34,7 +34,7 @@ pub fn find() -> Option<PathBuf> {
 
 /// What to tell a person when `phs` is not there.
 pub fn not_found() -> String {
-    phai_ui::text::t("ภาษาไผ่ (phs) is not installed: put phs.exe on PATH or beside Phai Studio, or set PHS to its path (phai-phs: cargo build --release -p phs)").to_string()
+    phai_ui::text::t("ภาษาไผ่ (phs) is not installed: put phs.exe on PATH or beside Phai Studio, or set PHS to its path (download: https://phai-phs.monrak.net/download)").to_string()
 }
 
 /// A new site in `dir` (empty, or not yet there) named `name`, made by `phs new`; its first page.

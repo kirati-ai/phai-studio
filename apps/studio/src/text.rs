@@ -691,7 +691,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("phai-setup.exe is not beside Phai Studio, so no setup program can be made.", "ไม่พบ phai-setup.exe ข้าง สตูดิโอไผ่ จึงสร้างตัวติดตั้งไม่ได้"),
     ("Published: {0} ({1} KB) and a portable folder", "เผยแพร่แล้ว: {0} ({1} KB) และโฟลเดอร์แบบพกพา"),
     ("Disk Space of Builds...", "พื้นที่ดิสก์ของงาน build..."),
-    // Tools > Convert a PHP Site... (php_convert.phf)
+    // Tools > PHS Converter... (php_convert.phf)
     ("Yii 2 framework", "เฟรมเวิร์ก Yii 2"),
     ("A dump...", "ไฟล์ dump..."),
     ("Convert a PHP Site to ภาษาไผ่", "แปลงเว็บ PHP เป็นภาษาไผ่"),
@@ -717,7 +717,6 @@ pub static THAI: &[(&str, &str)] = &[
     ("SQL dumps|*.sql|All files|*.*", "ไฟล์ dump SQL|*.sql|ทุกไฟล์|*.*"),
     ("The phai-sql file to write", "ไฟล์ phai-sql ที่จะเขียน"),
     ("phai-sql files|*.phdb", "ไฟล์ phai-sql|*.phdb"),
-    ("Convert a PHP Site...", "แปลงเว็บ PHP..."),
     ("The PHP site is only read; the new site goes to its own folder. Every place the converter cannot do is written in CONVERT.md with its code.", "เว็บ PHP ถูกอ่านอย่างเดียว เว็บใหม่ไปอยู่โฟลเดอร์ของมันเอง ทุกจุดที่ตัวแปลงทำเองไม่ได้ เขียนไว้ใน CONVERT.md พร้อม code"),
     ("Choose the folder of a PHP site first.", "เลือกโฟลเดอร์ของเว็บ PHP ก่อน"),
     ("Say where the database is and the phai-sql file to write, or untick the database.", "บอกที่อยู่ของฐานข้อมูลและไฟล์ phai-sql ที่จะเขียน หรือเอาเครื่องหมายฐานข้อมูลออก"),
@@ -841,7 +840,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Phai web form (เว็บฟอร์มไผ่)", "เว็บฟอร์มไผ่ (ภาษาไผ่)"),
     ("A website whose pages are forms designed here, as a Windows program's: buttons answer on the server in Rust, a grid shows a table of the site's database a page at a time.", "เว็บไซต์ที่หน้าเป็นฟอร์มที่ออกแบบที่นี่ เหมือนโปรแกรม Windows: ปุ่มตอบที่เซิร์ฟเวอร์ด้วย Rust ตารางแสดงข้อมูลจากฐานข้อมูลของเว็บทีละหน้า"),
     ("A website of ภาษาไผ่ · PHS made by phs: a page per .phs file, Rust inside; Start runs it with phs dev and opens it in the browser.", "เว็บไซต์ภาษาไผ่ · PHS ที่ phs สร้าง: หน้าละไฟล์ .phs มี Rust อยู่ข้างใน; เริ่ม (F5) รันด้วย phs dev แล้วเปิดในเบราว์เซอร์"),
-    ("ภาษาไผ่ (phs) is not installed: put phs.exe on PATH or beside Phai Studio, or set PHS to its path (phai-phs: cargo build --release -p phs)", "ยังไม่ได้ติดตั้งภาษาไผ่ (phs): วาง phs.exe ไว้ใน PATH หรือข้าง Phai Studio หรือตั้ง PHS เป็นที่อยู่ของมัน (phai-phs: cargo build --release -p phs)"),
+    ("ภาษาไผ่ (phs) is not installed: put phs.exe on PATH or beside Phai Studio, or set PHS to its path (download: https://phai-phs.monrak.net/download)", "ยังไม่ได้ติดตั้งภาษาไผ่ (phs): วาง phs.exe ไว้ใน PATH หรือข้าง Phai Studio หรือตั้ง PHS เป็นที่อยู่ของมัน (ดาวน์โหลดที่ https://phai-phs.monrak.net/download)"),
     ("this folder already has a Cargo.toml", "โฟลเดอร์นี้มี Cargo.toml อยู่แล้ว"),
     ("phs dev {0} at http://{1}/ - every save builds it again", "phs dev {0} ที่ http://{1}/ - บันทึกเมื่อไรก็ build ใหม่"),
     ("The program was started again while this window runs: one copy at a time, the second ends and this window comes to the front with its e.args (a file to open). The form's run() asks for one copy when this event is used (Windows; not on the web).", "เปิดโปรแกรมซ้ำขณะหน้าต่างนี้เปิดอยู่: เปิดได้ทีละตัว ตัวที่สองจบไป หน้าต่างนี้ขึ้นมาข้างหน้าพร้อม e.args ของมัน (ไฟล์ที่จะเปิด) เมื่อใช้ event นี้ run() ของฟอร์มจะขอให้มีตัวเดียว (Windows; บนเว็บไม่มี)"),
@@ -2137,8 +2136,9 @@ pub static THAI: &[(&str, &str)] = &[
     ("\"{0}\" was not found", "ไม่พบ \"{0}\""),
 ];
 
-/// Words the same in Thai: the names of the databases on Add Connection's cards, and their badges.
-pub static SAME: &[&str] = &["My", "MySQL / MariaDB", "Pg", "PostgreSQL", "Lite", "SQLite"];
+/// Words the same in Thai: the names of the databases on Add Connection's cards, and their badges;
+/// the converter's name in Tools.
+pub static SAME: &[&str] = &["My", "MySQL / MariaDB", "Pg", "PostgreSQL", "Lite", "SQLite", "PHS Converter..."];
 
 #[cfg(test)]
 mod tests {

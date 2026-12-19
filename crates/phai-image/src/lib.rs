@@ -23,6 +23,7 @@
 mod anim;
 pub mod avif;
 pub mod bmp;
+pub mod card;
 pub mod dds;
 pub mod dng;
 mod fax;

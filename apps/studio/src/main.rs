@@ -222,7 +222,7 @@ mod watch;
 // One build of each part: an older build Cargo left goes (sweep.rs)
 mod sweep;
 mod phs;
-// Tools > Convert a PHP Site...: a form of Studio's own (php_convert.phf), its code in php_convert.rs
+// Tools > PHS Converter...: a form of Studio's own (php_convert.phf), its code in php_convert.rs
 mod php_convert;
 #[cfg_attr(target_os = "linux", path = "os/php_convert_ui.rs")]
 mod php_convert_ui;

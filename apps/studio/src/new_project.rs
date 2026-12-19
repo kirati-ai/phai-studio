@@ -26,6 +26,8 @@ use std::path::{Path, PathBuf};
 
 /// A card's picture in the list, in design pixels: a template's picture is about 1.6 times as wide as tall.
 pub const CARD_PICTURE: (i32, i32) = (200, 124);
+/// The chosen one's picture: the place `big` has in the form.
+const BIG_PICTURE: (i32, i32) = (468, 320);
 
 #[derive(Default)]
 pub struct NewProject {
@@ -91,7 +93,7 @@ impl NewProject {
         for (g, items) in &groups {
             ui.templates.groups_add(t(g));
             for tp in items {
-                match templates::preview(tp.key) {
+                match templates::preview_card(tp.key, CARD_PICTURE.0, CARD_PICTURE.1) {
                     Some(png) => ui.templates.items_add_with_picture(&[t(tp.name)], png),
                     None => ui.templates.items_add(&[t(tp.name)]),
                 };
@@ -117,7 +119,7 @@ impl NewProject {
     fn show_chosen(&self, ui: &NewProjectUi) {
         match self.chosen {
             Some(tp) => {
-                ui.big.set_image(templates::preview(tp.key).unwrap_or_default());
+                ui.big.set_image(templates::preview_card(tp.key, BIG_PICTURE.0, BIG_PICTURE.1).unwrap_or_default());
                 ui.group.set_text(t(tp.group));
                 ui.name.set_text(t(tp.name));
                 ui.about.set_text(t(tp.about));

@@ -1101,6 +1101,10 @@ impl ListView {
     pub fn items_add(self, cells: &[&str]) -> usize {
         win::list_add(self.0, cells);
         let at = self.items_count().saturating_sub(1);
+        // in a list of pictures Windows shows a row that says nothing of its picture with the first one
+        if win::list_has_pictures(self.0) {
+            win::list_set_image(self.0, at, -2);
+        }
         if let Some(g) = win::list_group_count(self.0).checked_sub(1) {
             win::list_set_group(self.0, at, g);
         }
@@ -2149,7 +2153,7 @@ mod tests {
         assert_eq!(group_of(0), (0, 0));
         assert_eq!(group_of(1), (1, 1), "the second picture");
         assert_eq!(group_of(2).1, -2, "what is no picture shows none");
-        assert_eq!(group_of(3).0, 1, "a row goes in the group added last");
+        assert_eq!(group_of(3), (1, -2), "a row goes in the group added last, and has no other's picture");
         let list = cc::HIMAGELIST(send(v.0, 0x1002 /* LVM_GETIMAGELIST */, 0, 0) as _);
         let (mut w, mut h) = (0, 0);
         unsafe {

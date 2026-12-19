@@ -1375,7 +1375,7 @@ fn build_menu() -> HMENU {
         sep(tools);
         add(tools, ID_COMPARE, t("Compare Files..."), "");
         add(tools, ID_DISK_SPACE, t("Disk Space of Builds..."), "");
-        add(tools, ID_PHP_CONVERT, t("Convert a PHP Site..."), "");
+        add(tools, ID_PHP_CONVERT, t("PHS Converter..."), "");
         add(tools, ID_USER_SNIPPETS, t("Code Snippets..."), "");
         add(tools, ID_KEYMAP, t("Keyboard Shortcuts..."), "");
         add(tools, ID_OPTIONS, t("Options..."), "");
@@ -12605,7 +12605,7 @@ fn run_ide(args: Vec<String>) {
             std::env::set_var("PHAI_PUBLISH_TEST", "1");
             s.command(ID_PUBLISH);
         }
-        // `--php-convert [FOLDER]`: Tools > Convert a PHP Site... open at once, at that PHP site.
+        // `--php-convert [FOLDER]`: Tools > PHS Converter... open at once, at that PHP site.
         // With PHAI_PHP_CONVERT_TEST=FILE.png it converts at once, photographs the window when
         // it has finished into FILE.png, and closes (the form's own test, php_convert.rs).
         if let Some(i) = args.iter().position(|a| a == "--php-convert") {

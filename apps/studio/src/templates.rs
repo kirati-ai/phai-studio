@@ -68,6 +68,20 @@ pub fn preview(key: &str) -> Option<&'static [u8]> {
     files(key).find(|(p, _)| *p == "preview.png").map(|(_, b)| b)
 }
 
+/// [`preview`] as a card, a line round it and a shadow under it, for a place `w` x `h` design pixels:
+/// a PNG at twice that (enough for 200 %), made once for each size.
+pub fn preview_card(key: &str, w: i32, h: i32) -> Option<&'static [u8]> {
+    use std::collections::HashMap;
+    static MADE: std::sync::Mutex<Option<HashMap<(String, i32, i32), Option<&'static [u8]>>>> = std::sync::Mutex::new(None);
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    *made.get_or_insert_with(HashMap::new).entry((key.to_string(), w, h)).or_insert_with(|| {
+        let img = phai_image::decode(preview(key)?).ok()?;
+        let card = phai_image::card::card(&img, 2 * w.max(0) as usize, 2 * h.max(0) as usize, 2.0)?;
+        // kept while Studio runs: a template for each of the two sizes New Project shows
+        Some(&*Box::leak(phai_image::png::encode(&card).into_boxed_slice()))
+    })
+}
+
 /// Writes a new project made from template `key` into `dir`; returns its first form's path. `dir`
 /// must have no Cargo.toml.
 pub fn create(dir: &Path, key: &str) -> std::io::Result<PathBuf> {
@@ -138,8 +152,8 @@ mod tests {
         keys.dedup();
         for key in keys {
             let t = TEMPLATES.iter().find(|t| t.key == key).unwrap_or_else(|| panic!("templates/{key} is not in TEMPLATES"));
-            // The two made in code: only their picture is a file.
-            if matches!(key, "windows" | "phone") {
+            // Made in code or by phs: only their picture is a file.
+            if matches!(key, "windows" | "phone" | "phs-site" | "phs-form") {
                 assert!(preview(key).is_some(), "{key}: no preview.png");
                 continue;
             }
@@ -151,6 +165,21 @@ mod tests {
             for (rel, bytes) in files(key).filter(|(p, _)| p.ends_with(".phf")) {
                 FormFile::parse(&String::from_utf8_lossy(bytes)).unwrap_or_else(|e| panic!("{key}/{rel}: {}", e.message));
             }
+        }
+    }
+
+    /// Every template New Project lists has a picture of its own, as a card in both its sizes: none is a
+    /// blank, and none shows another's.
+    #[test]
+    fn every_template_has_its_own_picture() {
+        let mut seen: Vec<&[u8]> = Vec::new();
+        for t in available() {
+            let p = preview(t.key).unwrap_or_else(|| panic!("{}: no preview.png", t.key));
+            assert!(!seen.contains(&p), "{}: another's picture", t.key);
+            seen.push(p);
+            let (w, h) = crate::new_project::CARD_PICTURE;
+            let i = phai_image::decode(preview_card(t.key, w, h).unwrap()).unwrap();
+            assert_eq!((i.width, i.height), (2 * w as usize, 2 * h as usize), "{}", t.key);
         }
     }
 

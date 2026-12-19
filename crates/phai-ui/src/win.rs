@@ -2383,6 +2383,12 @@ pub fn list_picture_size(h: HWND, w: i32, ht: i32) {
         let (cx, cy) = (pw + px(h, 28), ph + px(h, 50));
         wm::SendMessageW(h, 0x1035 /* LVM_SETICONSPACING */, None, Some(LPARAM(((cy as isize) << 16) | (cx as isize & 0xFFFF))));
     }
+    theme_native(h);
+}
+
+/// Whether a list has large pictures ([`list_picture_size`]).
+pub fn list_has_pictures(h: HWND) -> bool {
+    unsafe { wm::SendMessageW(h, 0x1002 /* LVM_GETIMAGELIST */, Some(WPARAM(0 /* LVSIL_NORMAL */)), None).0 != 0 }
 }
 
 /// The picture in `bytes` added to a list's large pictures (made by [`list_picture_size`]; 96 x 96
@@ -2464,6 +2470,44 @@ pub fn list_select(h: impl Into<HWND>, row: usize) {
     }
 }
 
+/// A group's heading in a dark theme: Windows draws its dark blue for a light ground, not to be read
+/// there, so it is drawn here, in the list's own colour with a line to the right edge.
+unsafe fn list_draw_group(h: HWND, cd: &windows::Win32::UI::Controls::NMLVCUSTOMDRAW) -> LRESULT {
+    use windows::Win32::UI::Controls as cc;
+    if cd.nmcd.dwDrawStage != cc::CDDS_PREPAINT || !theme_of(h).is_dark() {
+        return LRESULT(cc::CDRF_DODEFAULT as isize);
+    }
+    let id = cd.nmcd.dwItemSpec;
+    let rect = |part: i32| {
+        let mut r = RECT { top: part, ..Default::default() };
+        (wm::SendMessageW(h, 0x1062 /* LVM_GETGROUPRECT */, Some(WPARAM(id)), Some(LPARAM(&mut r as *mut _ as isize))).0 != 0).then_some(r)
+    };
+    let (Some(head), Some(label)) = (rect(1 /* LVGGR_HEADER */), rect(2 /* LVGGR_LABEL */)) else {
+        return LRESULT(cc::CDRF_DODEFAULT as isize);
+    };
+    let mut words = [0u16; 256];
+    let mut g = cc::LVGROUP { cbSize: std::mem::size_of::<cc::LVGROUP>() as u32, mask: cc::LVGF_HEADER, pszHeader: windows::core::PWSTR(words.as_mut_ptr()), cchHeader: words.len() as i32, ..Default::default() };
+    wm::SendMessageW(h, 0x1095 /* LVM_GETGROUPINFO */, Some(WPARAM(id)), Some(LPARAM(&mut g as *mut _ as isize)));
+    let n = words.iter().position(|c| *c == 0).unwrap_or(words.len());
+    let (bg, text) = list_colors(h);
+    let dc = cd.nmcd.hdc;
+    fill(dc, &head, bg);
+    let font = wm::SendMessageW(h, wm::WM_GETFONT, None, None).0;
+    let old = Gdi::SelectObject(dc, Gdi::HGDIOBJ(font as _));
+    Gdi::SetBkMode(dc, Gdi::TRANSPARENT);
+    Gdi::SetTextColor(dc, cr(text));
+    let mut r = RECT { right: head.right, ..label };
+    let mut size = windows::Win32::Foundation::SIZE::default();
+    let _ = Gdi::GetTextExtentPoint32W(dc, &words[..n], &mut size);
+    Gdi::DrawTextW(dc, &mut words[..n], &mut r, Gdi::DT_SINGLELINE | Gdi::DT_VCENTER | Gdi::DT_NOPREFIX | Gdi::DT_END_ELLIPSIS);
+    Gdi::SelectObject(dc, old);
+    let (x, y) = (label.left + size.cx + px(h, 8), (label.top + label.bottom) / 2);
+    if x < head.right {
+        fill(dc, &RECT { left: x, top: y, right: head.right, bottom: y + 1 }, list_border_color(h));
+    }
+    LRESULT(cc::CDRF_SKIPDEFAULT as isize)
+}
+
 /// `NM_CUSTOMDRAW` from a list view: the selected row in the theme's `list:selected` colours
 /// instead of Windows' blue. A grid's check-box columns are drawn here too ([`crate::grid`]).
 pub fn list_custom_draw(l: LPARAM) -> LRESULT {
@@ -2475,6 +2519,9 @@ pub fn list_custom_draw(l: LPARAM) -> LRESULT {
     unsafe {
         let cd = &mut *(l.0 as *mut cc::NMLVCUSTOMDRAW);
         let h = cd.nmcd.hdr.hwndFrom;
+        if cd.dwItemType.0 == 1 /* LVCDI_GROUP */ {
+            return list_draw_group(h, cd);
+        }
         let selected = |cd: &mut cc::NMLVCUSTOMDRAW| {
             let state = wm::SendMessageW(h, cc::LVM_GETITEMSTATE, Some(WPARAM(cd.nmcd.dwItemSpec)), Some(LPARAM(cc::LVIS_SELECTED.0 as isize)));
             let sel = state.0 as u32 & cc::LVIS_SELECTED.0 != 0;
@@ -3237,6 +3284,11 @@ pub fn theme_native(h: HWND) {
                 let header = HWND(wm::SendMessageW(h, cc::LVM_GETHEADER, None, None).0 as *mut _);
                 if !header.is_invalid() {
                     let _ = cc::SetWindowTheme(header, if dark { windows::core::w!("DarkMode_ItemsView") } else { windows::core::w!("ItemsView") }, PCWSTR::null());
+                }
+                // A list of pictures has Explorer's look: the whole card chosen is marked, not its words
+                // alone, and its scroll bar is dark in a dark theme.
+                if list_has_pictures(h) {
+                    let _ = cc::SetWindowTheme(h, if dark { windows::core::w!("DarkMode_Explorer") } else { windows::core::w!("Explorer") }, PCWSTR::null());
                 }
             }
             Some(Kind::Tree) => {

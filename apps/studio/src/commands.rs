@@ -246,7 +246,7 @@ pub const ID_SCROLL_MAP: i32 = 1997;
 pub const ID_COMPARE: i32 = 2101;
 /// Tools > Disk Space of Builds...
 pub const ID_DISK_SPACE: i32 = 2990;
-/// Tools > Convert a PHP Site...: php_convert.phf, phs convert from a window.
+/// Tools > PHS Converter...: php_convert.phf, phs convert from a window.
 pub const ID_PHP_CONVERT: i32 = 2908;
 pub const ID_CLASS_VIEW: i32 = 2102;
 pub const ID_BRANCHES: i32 = 2103;
@@ -792,7 +792,7 @@ pub fn menu_tree(s: &MenuState) -> Vec<(String, Vec<Cmd>)> {
     sep(&mut tools);
     add(&mut tools, ID_COMPARE, t("Compare Files..."), "");
     add(&mut tools, ID_DISK_SPACE, t("Disk Space of Builds..."), "");
-    add(&mut tools, ID_PHP_CONVERT, t("Convert a PHP Site..."), "");
+    add(&mut tools, ID_PHP_CONVERT, t("PHS Converter..."), "");
     add(&mut tools, ID_USER_SNIPPETS, t("Code Snippets..."), "");
     add(&mut tools, ID_KEYMAP, t("Keyboard Shortcuts..."), "");
     add(&mut tools, ID_OPTIONS, t("Options..."), "");
