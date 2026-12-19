@@ -252,7 +252,7 @@ impl Look {
         let light = self.is_light(hour);
         let from_picture = (self.accent_from_picture && self.wallpaper == Wallpaper::Picture).then_some(picture_accent).flatten();
         let accent = from_picture.or(self.accent).unwrap_or(p.accent);
-        Palette::new(p.hue, p.sat, accent, light, self.glass, self.window, self.plain.or(p.plain))
+        Palette::new(p.hue, p.sat, accent, light, self.glass, self.window, self.plain.or(p.plain.filter(|c| c.is_dark() != light)))
     }
 
     /// The standard variables of its palette at `hour`, for every sheet of Phai OS ([`Palette::vars`]).
@@ -338,7 +338,8 @@ pub struct Palette {
 impl Palette {
     /// Worked out from a hue, its saturation, an accent, light or dark, the glass (0 to 100) and a
     /// window's and a plain wallpaper's colour when chosen. Look 2's own colours come out for the
-    /// bamboo's hue on dark (Look 2: window (14, 34, 24), frost (6, 20, 14), rim #2e5c46).
+    /// bamboo's hue on dark, lighter since 2026-12-19 (the owner, on a real screen: "มันดำมืดเกินไป"; Look 2 was
+    /// window (14, 34, 24), frost (6, 20, 14), rim #2e5c46), and light grounds nearly white.
     pub fn new(hue: f32, sat: f32, accent: Color, light: bool, glass: u8, window: Option<Color>, plain: Option<Color>) -> Palette {
         let see = glass.min(100) as f32 / 100.0;
         // an alpha from Look 2's, made more opaque as the glass is: 0 is opaque
@@ -348,9 +349,9 @@ impl Palette {
         let ink = if light { Color::rgb(0, 0, 0) } else { Color::rgb(255, 255, 255) };
         let faint = |k: f32| Color { a: (k * 255.0).round() as u8, ..ink };
         let (window_own, frost, rim, text, muted, group, plain_own) = if light {
-            (hsl(hue, s(0.22), 0.955), hsl(hue, s(0.30), 0.975), hsl(hue, s(0.22), 0.74), hsl(hue, s(0.45), 0.12), hsl(hue, s(0.16), 0.36), Color { a: 140, ..Color::rgb(255, 255, 255) }, hsl(hue, s(0.18), 0.92))
+            (hsl(hue, s(0.40), 0.985), hsl(hue, s(0.55), 0.99), hsl(hue, s(0.35), 0.76), hsl(hue, s(0.45), 0.12), hsl(hue, s(0.22), 0.32), Color { a: 190, ..Color::rgb(255, 255, 255) }, hsl(hue, s(0.40), 0.95))
         } else {
-            (hsl(hue, s(0.42), 0.094), hsl(hue, s(0.54), 0.051), hsl(hue, s(0.33), 0.27), hsl(hue, s(1.0), 0.955), hsl(hue, s(0.35), 0.696), Color { a: 69, ..Color::rgb(0, 0, 0) }, hsl(hue, s(0.45), 0.06))
+            (hsl(hue, s(0.38), 0.165), hsl(hue, s(0.42), 0.135), hsl(hue, s(0.36), 0.38), hsl(hue, s(1.0), 0.955), hsl(hue, s(0.40), 0.78), Color { a: 45, ..Color::rgb(0, 0, 0) }, hsl(hue, s(0.42), 0.13))
         };
         let window = window.unwrap_or(window_own);
         // words on a window chosen against the theme (a light window in a dark theme): readable
@@ -484,8 +485,7 @@ impl Tint {
                 *v = (0..3).map(|t| (lum[t] * (1.0 - k) + if i == t { k } else { 0.0 }) * r[t][j]).sum::<f32>();
             }
         }
-        let plain = (hue - 150.0).abs() < 0.01 && k >= 0.999 && !light;
-        Tint { m, light, plain }
+        Tint { m, light, plain: false }
     }
 
     /// Whether it changes nothing (the grove's own green on dark).
@@ -503,27 +503,49 @@ impl Tint {
         for (i, v) in o.iter_mut().enumerate() {
             *v = (m[i][0] * c[0] + m[i][1] * c[1] + m[i][2] * c[2]).max(0.0);
         }
-        if self.light {
-            // morning: how light each pixel is turned over (the dark sky light, the lit culms
-            // darker against it), its colour kept and softened
-            let y = 0.2126 * o[0] + 0.7152 * o[1] + 0.0722 * o[2];
-            let to = 0.93 - 0.85 * y.min(1.0).powf(0.8);
-            for v in o.iter_mut() {
-                *v = to + (*v - y) * 0.55;
-            }
+        let y = luma(&o);
+        let (to, k) = turned(y, self.light);
+        for v in o.iter_mut() {
+            *v = to + (*v - y) * k;
         }
         [o[0].clamp(0.0, 1.0), o[1].clamp(0.0, 1.0), o[2].clamp(0.0, 1.0)]
     }
 
-    /// A pixel 0x00RRGGBB.
+    /// A pixel 0x00RRGGBB, within a step of [`Tint::apply`]. A whole screen goes through here at each
+    /// frame of the grove in the wind (the login page), so the curve is read from a table.
     pub fn apply_px(&self, p: u32) -> u32 {
         if self.plain {
             return p;
         }
-        let f = |s: u32| ((p >> s) & 0xff) as f32 / 255.0;
-        let o = self.apply([f(16), f(8), f(0)]);
-        let q = |v: f32| (v * 255.0).round() as u32;
-        q(o[0]) << 16 | q(o[1]) << 8 | q(o[2])
+        static CURVES: std::sync::OnceLock<[Vec<(f32, f32)>; 2]> = std::sync::OnceLock::new();
+        let curves = CURVES.get_or_init(|| [false, true].map(|light| (0..=STEPS).map(|i| turned(i as f32 / STEPS as f32, light)).collect()));
+        let c = [(p >> 16 & 0xff) as f32, (p >> 8 & 0xff) as f32, (p & 0xff) as f32].map(|v| v * (1.0 / 255.0));
+        let o = self.m.map(|r| (r[0] * c[0] + r[1] * c[1] + r[2] * c[2]).max(0.0));
+        let y = luma(&o);
+        let (to, k) = curves[self.light as usize][((y * STEPS as f32 + 0.5) as usize).min(STEPS)];
+        let [r, g, b] = o.map(|v| ((to + (v - y) * k).clamp(0.0, 1.0) * 255.0 + 0.5) as u32);
+        r << 16 | g << 8 | b
+    }
+}
+
+/// Steps of lightness in [`Tint::apply_px`]'s table.
+const STEPS: usize = 4096;
+
+fn luma(o: &[f32; 3]) -> f32 {
+    0.2126 * o[0] + 0.7152 * o[1] + 0.0722 * o[2]
+}
+
+/// What a pixel of lightness `y` becomes in a theme: its new lightness, and how much of its colour
+/// it keeps.
+fn turned(y: f32, light: bool) -> (f32, f32) {
+    if light {
+        // morning: turned over (the dark sky light, the lit culms darker against it), the sky nearly
+        // white and the bamboo soft (the owner, 2026-12-19: "พื้นสีขาว", then "นุ่มมาก" of two strengths)
+        (0.985 - 0.52 * y.min(1.0).powf(0.85), 0.13 + 0.47 * ((y - 0.04) / 0.22).clamp(0.0, 1.0))
+    } else {
+        // night: lifted from near black, the brightest culms held back so none glares
+        let gain = 1.75 / (1.0 + 1.1 * y);
+        (y * gain, gain * 0.85)
     }
 }
 
@@ -562,17 +584,22 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn look_2_comes_out_of_the_first_theme() {
+    fn the_first_theme_is_look_2_lifted_from_black() {
         let p = Look::default().palette(12, None);
-        // Look 2's own (desktop/docs/look2.md), within a step of rounding
+        // Look 2's hue (desktop/docs/look2.md), lighter: within a step of rounding
         let near = |a: Color, b: (u8, u8, u8)| (a.r as i32 - b.0 as i32).abs() <= 3 && (a.g as i32 - b.1 as i32).abs() <= 3 && (a.b as i32 - b.2 as i32).abs() <= 3;
-        assert!(near(p.window, (14, 34, 24)), "{:?}", p.window);
-        assert!(near(p.rim, (0x2e, 0x5c, 0x46)), "{:?}", p.rim);
+        assert!(near(p.window, (26, 58, 42)), "{:?}", p.window);
+        assert!(near(p.rim, (62, 132, 97)), "{:?}", p.rim);
         assert!(near(p.text, (232, 255, 243)), "{:?}", p.text);
-        assert!(near(p.muted, (150, 205, 175)), "{:?}", p.muted);
-        assert!(near(p.glass, (6, 20, 14)) && p.glass.a == 140, "{:?}", p.glass);
+        assert!(near(p.muted, (176, 221, 199)), "{:?}", p.muted);
+        assert!(near(p.glass, (20, 49, 34)) && p.glass.a == 140, "{:?}", p.glass);
         assert_eq!(p.accent, Color::rgb(0x34, 0xd3, 0x99));
-        assert!(p.tint().is_none());
+        assert!(!p.tint().is_none());
+        // a theme's own dark wallpaper is not laid under its light look (graphite)
+        for id in ["graphite", "grove"] {
+            let l = Look { mode: Mode::Light, ..Look::default().choose(id) };
+            assert!(!l.palette(12, None).plain.is_dark(), "{id}");
+        }
     }
 
     #[test]
@@ -688,13 +715,16 @@ mod tests {
     }
 
     #[test]
-    fn the_grove_turns_to_the_themes_hue_and_keeps_its_lightness() {
+    fn the_grove_turns_to_the_themes_hue() {
         let green = [46.0 / 255.0, 130.0 / 255.0, 80.0 / 255.0];
         let y = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         for p in PRESETS.iter().filter(|p| !p.light) {
             let t = Tint::new(p.hue, p.sat, false);
             let o = t.apply(green);
-            assert!((y(o) - y(green)).abs() < 0.05, "{}: {:?}", p.id, o);
+            // as light in every theme, lighter than it was drawn
+            assert!((y(o) - y(Tint::new(150.0, 1.0, false).apply(green))).abs() < 0.06 && y(o) > y(green) * 1.1, "{}: {:?}", p.id, o);
+            // white stays short of white: no culm glares
+            assert!(y(t.apply([0.9, 1.0, 0.9])) < 0.85, "{}", p.id);
             let c = Color::rgb((o[0] * 255.0) as u8, (o[1] * 255.0) as u8, (o[2] * 255.0) as u8);
             let (h, s, _) = to_hsl(c);
             if p.sat >= 1.0 {
@@ -707,9 +737,19 @@ mod tests {
         // morning: the night sky turns light, a lit culm darker than it
         let m = Tint::new(150.0, 1.0, true);
         let (sky, culm) = (m.apply([2.0 / 255.0, 8.0 / 255.0, 5.0 / 255.0]), m.apply([0.55, 0.8, 0.6]));
-        assert!(y(sky) > 0.8 && y(culm) < y(sky) - 0.3, "{sky:?} {culm:?}");
+        assert!(y(sky) > 0.93 && y(culm) < y(sky) - 0.3, "{sky:?} {culm:?}");
         assert_eq!(Tint::NONE.apply_px(0x123456), 0x123456);
-        assert!(Tint::new(150.0, 1.0, false).is_none());
+        // the table's pixels are the curve's, within a step
+        for tint in [m, Tint::new(150.0, 1.0, false), Tint::new(24.0, 1.0, false), Tint::new(272.0, 1.0, true)] {
+            for i in 0..20_000u32 {
+                let p = i.wrapping_mul(2_654_435_761) >> 8;
+                let part = |s: u32| (p >> s & 0xff) as f32 / 255.0;
+                let (got, want) = (tint.apply_px(p), tint.apply([part(16), part(8), part(0)]));
+                for (s, w) in [(16, want[0]), (8, want[1]), (0, want[2])] {
+                    assert!(((got >> s & 0xff) as f32 - w * 255.0).abs() <= 1.5, "{p:06x}: {got:06x}, {want:?}");
+                }
+            }
+        }
     }
 
     #[test]
