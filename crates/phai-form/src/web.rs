@@ -769,6 +769,9 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
                 let (a, b) = crate::codegen::split_panes(f).into_iter().find(|(s, _)| std::ptr::eq(&f.control[*s], *c)).map(|(_, p)| p).unwrap_or_default();
                 let ids = |v: &[usize]| v.iter().map(|i| &f.control[*i]).filter(|x| on_web(x.kind)).map(|x| lit(&x.id)).collect::<Vec<_>>().join(", ");
                 let _ = writeln!(w, "        form::set_split({}, {vertical}, {d}, &[{}], &[{}]);", c.id, ids(&a), ids(&b));
+                if let Some(p) = c.word("fixed_panel").filter(|p| os && *p != "panel1") {
+                    let _ = writeln!(w, "        phai_ui::props::fixed_panel({}, {});", c.id, lit(p));
+                }
             }
             Kind::Tabs => {
                 let pages = c.tabs.iter().map(|s| format!("t({})", lit(s))).collect::<Vec<_>>().join(", ");

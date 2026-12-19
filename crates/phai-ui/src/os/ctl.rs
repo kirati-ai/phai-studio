@@ -310,7 +310,7 @@ control!(
 );
 
 /// What split container `h` holds now, read or changed.
-fn with_split<R>(h: HWND, f: impl FnOnce(&mut phai_surface::split::Split) -> R) -> Option<R> {
+pub(crate) fn with_split<R>(h: HWND, f: impl FnOnce(&mut phai_surface::split::Split) -> R) -> Option<R> {
     let id = id_of(h);
     with_live(|l| l.splits.get_mut(&id).map(f))
 }
@@ -327,6 +327,8 @@ impl SplitContainer {
             let total = size.map_or(i32::MAX, |(w, h)| if s.vertical { w } else { h });
             s.distance = d.clamp(0, (total - phai_surface::split::BAR).max(0));
         });
+        // the second pane kept: measured, as client_size is, at the split's designed size
+        crate::os::props::keep_second(self.0);
     }
     /// Whether the panes are side by side (Orientation.Vertical) - as the form says.
     pub fn is_vertical(self) -> bool {

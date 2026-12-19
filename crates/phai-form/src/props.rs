@@ -132,6 +132,7 @@ pub const CONTROL: &[Spec] = &[
     spec("tick_frequency", "TickFrequency", "Appearance", Ty::Int(0, 1_000_000), "", &[Kind::Slider], How::Call, "A tick mark every so many; unset, none."),
     spec("orientation", "Orientation", "Layout", Ty::Choice(&["vertical", "horizontal"]), "vertical", &[Kind::Split], How::Code, "Vertical: the panes side by side, the bar standing up. Horizontal: one over the other."),
     spec("splitter_distance", "SplitterDistance", "Layout", Ty::Int(0, 10_000), "0", &[Kind::Split], How::Code, "The first pane's width (or height); 0 is half."),
+    spec("fixed_panel", "FixedPanel", "Layout", Ty::Choice(&["panel1", "panel2"]), "panel1", &[Kind::Split], How::Call, "Which pane keeps its size when the window is sized, the other taking the change: panel2 for a pane at the right or a list of messages at the bottom."),
     spec("orientation", "Orientation", "Appearance", Ty::Choice(&["horizontal", "vertical"]), "horizontal", &[Kind::Slider], How::Call, "Lying down, or standing up with its least at the bottom."),
     spec("step", "Step", "Behavior", Ty::Int(1, 1_000_000), "10", &[Kind::Progress], How::Call, "How much perform_step adds."),
     spec("marquee", "Style = Marquee", "Appearance", Ty::Bool, "false", &[Kind::Progress], How::Call, "A block that runs along, for work of unknown length."),

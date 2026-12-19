@@ -1399,6 +1399,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Split container", "แบ่งสองช่อง"),
     ("Vertical: the panes side by side, the bar standing up. Horizontal: one over the other.", "แนวตั้ง: สองช่องซ้ายขวา เส้นแบ่งตั้ง; แนวนอน: ช่องบนกับช่องล่าง"),
     ("The first pane's width (or height); 0 is half.", "ความกว้าง (หรือความสูง) ของช่องแรก; 0 คือครึ่งหนึ่ง"),
+    ("Which pane keeps its size when the window is sized, the other taking the change: panel2 for a pane at the right or a list of messages at the bottom.", "ช่องไหนคงขนาดเมื่อย่อขยายหน้าต่าง อีกช่องรับส่วนที่เปลี่ยน: panel2 สำหรับช่องด้านขวา หรือรายการข้อความด้านล่าง"),
     ("Other forms open inside it (show_mdi_child), cascaded or tiled.", "ฟอร์มอื่นเปิดข้างในได้ (show_mdi_child) เรียงซ้อนหรือเรียงต่อกัน"),
     ("Dropped on it: files from Explorer (e.files) or words dragged from another control (e.text, e.source).", "มีของถูกวางลงมา: ไฟล์จาก Explorer (e.files) หรือข้อความที่ลากมาจาก control อื่น (e.text, e.source)"),
     ("Print document", "เอกสารสำหรับพิมพ์"),

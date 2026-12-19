@@ -623,7 +623,7 @@ pub fn set_split(h: HWND, vertical: bool, distance: i32, first: &[&str], second:
     // the ids its form gives, as its window knows them (in a held form: under its name)
     let (first, second): (Vec<String>, Vec<String>) = (first.iter().map(|s| scoped(h, s)).collect(), second.iter().map(|s| scoped(h, s)).collect());
     with_live(|l| {
-        let s = phai_surface::split::Split { vertical, distance, designed: distance, first, second, collapsed: 0 };
+        let s = phai_surface::split::Split { vertical, distance, designed: distance, first, second, collapsed: 0, keep: None };
         l.splits.insert(id, s);
     });
 }

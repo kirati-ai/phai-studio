@@ -31,21 +31,12 @@
     },
     {
       "name": "site",
-      "runtimeExecutable": "D:/DesktopServer/php82/php.exe",
+      "runtimeExecutable": "C:/Program Files/Git/bin/bash.exe",
       "runtimeArgs": [
-        "-d",
-        "extension_dir=D:/DesktopServer/php82/ext",
-        "-d",
-        "extension=pdo_sqlite",
-        "-d",
-        "extension=mbstring",
-        "-S",
-        "localhost:8790",
-        "-t",
-        "target/site",
-        "site/router.php"
+        "-c",
+        "mkdir -p /d/phai-tmp/site-data && cd site && CARGO_BUILD_JOBS=4 PHS_DATA=D:/phai-tmp/site-data exec ../../phai-phs/target/debug/phs.exe dev . --listen 127.0.0.1:8791"
       ],
-      "port": 8790
+      "port": 8791
     }
   ]
 }

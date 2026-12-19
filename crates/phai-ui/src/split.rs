@@ -28,6 +28,29 @@ struct Split {
     drag: Option<(i32, i32)>,
     /// Panel1Collapsed (1), Panel2Collapsed (2), or neither (0): the other pane takes it all.
     collapsed: u8,
+    /// FixedPanel = Panel2: the second pane keeps its size, the first takes a change of the split's.
+    second: bool,
+    /// That size, once the split was laid out.
+    keep: Option<i32>,
+}
+
+/// The least the first pane keeps beside a kept second - WinForms' Panel1MinSize.
+const MIN: i32 = 25;
+
+impl Split {
+    /// The first pane's size in a split `total` long.
+    fn at(&self, total: i32) -> i32 {
+        match self.keep {
+            Some(k) if self.second => (total - BAR - k).max(MIN),
+            _ => self.distance,
+        }
+    }
+    fn move_to(&mut self, d: i32, total: i32) {
+        self.distance = d.max(0);
+        if self.second && self.keep.is_some() {
+            self.keep = Some((total - BAR - self.distance).max(0));
+        }
+    }
 }
 
 static SPLITS: Mutex<Option<HashMap<isize, Split>>> = Mutex::new(None);
@@ -43,7 +66,7 @@ pub fn split(parent: HWND, id: i32, vertical: bool, distance: i32) -> HWND {
     let h = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_CHILD | wm::WS_VISIBLE | wm::WS_CLIPSIBLINGS, 0, 0, 10, 10, Some(parent), Some(wm::HMENU(id as isize as *mut _)), Some(win::instance()), None) }.unwrap_or_default();
     // Under the controls in its panes, as a group frame is.
     win::register_kind(h, Kind::Group);
-    SPLITS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(h.0 as isize, Split { vertical, distance, drag: None, collapsed: 0 });
+    SPLITS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(h.0 as isize, Split { vertical, distance, drag: None, collapsed: 0, second: false, keep: None });
     h
 }
 
@@ -54,12 +77,41 @@ pub fn is_vertical(h: HWND) -> bool {
 
 /// The first pane's size now, design pixels - SplitterDistance.
 pub fn distance(h: HWND) -> i32 {
-    with(h, |s| s.distance).unwrap_or(0)
+    let total = total(h);
+    with(h, |s| s.at(total)).unwrap_or(0)
+}
+
+/// How long split `h` is now across its bar, design pixels.
+fn total(h: HWND) -> i32 {
+    let mut c = RECT::default();
+    unsafe {
+        let _ = wm::GetClientRect(h, &mut c);
+    }
+    unscale(if is_vertical(h) { c.right } else { c.bottom }, win::dpi(h))
+}
+
+/// Whether the second pane keeps its size as the split is sized (FixedPanel = Panel2), or the first does.
+pub fn set_fixed_second(h: HWND, on: bool) {
+    let d = distance(h);
+    with(h, |s| {
+        (s.distance, s.second, s.keep) = (d, on, None);
+    });
+}
+
+/// The kept second pane's size, taken the first time split `h` is laid out: what its bar leaves it in a split
+/// as designed (`total` long).
+pub(crate) fn measure(h: HWND, total: i32) {
+    with(h, |s| {
+        if s.second && s.keep.is_none() {
+            s.keep = Some((total - BAR - s.distance).max(0));
+        }
+    });
 }
 
 /// Moves the bar: the panes and what is in them are placed again.
 pub fn set_distance(h: HWND, d: i32) {
-    with(h, |s| s.distance = d.max(0));
+    let total = total(h);
+    with(h, |s| s.move_to(d, total));
     relayout(h);
 }
 
@@ -84,7 +136,7 @@ pub fn set_collapsed(h: HWND, which: u8, on: bool) {
 /// The panes of split `h` now, `w` by `ht`: as [`panes`], or one taking it all while the other is
 /// collapsed (that one empty).
 pub fn panes_now(h: HWND, w: i32, ht: i32) -> (Pane, Pane) {
-    let (vertical, d, c) = with(h, |s| (s.vertical, s.distance, s.collapsed)).unwrap_or((true, 0, 0));
+    let (vertical, d, c) = with(h, |s| (s.vertical, s.at(if s.vertical { w } else { ht }), s.collapsed)).unwrap_or((true, 0, 0));
     match c {
         1 => ((0, 0, 0, 0), (0, 0, w, ht)),
         2 => ((0, 0, w, ht), (0, 0, 0, 0)),
@@ -127,8 +179,8 @@ fn bar_rect(h: HWND) -> RECT {
         let _ = wm::GetClientRect(h, &mut c);
     }
     let dpi = win::dpi(h);
-    let (vertical, d) = with(h, |s| (s.vertical, s.distance)).unwrap_or((true, 0));
     let (w, ht) = (unscale(c.right, dpi), unscale(c.bottom, dpi));
+    let (vertical, d) = with(h, |s| (s.vertical, s.at(if s.vertical { w } else { ht }))).unwrap_or((true, 0));
     let (_, p2) = panes(vertical, d, w, ht);
     if vertical {
         RECT { left: scale(p2.0 - BAR, dpi), top: 0, right: scale(p2.0, dpi), bottom: c.bottom }
@@ -181,7 +233,8 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             let b = bar_rect(h);
             if x >= b.left && x < b.right && y >= b.top && y < b.bottom {
                 let at = if is_vertical(h) { x } else { y };
-                with(h, |s| s.drag = Some((at, s.distance)));
+                let d = distance(h);
+                with(h, |s| s.drag = Some((at, d)));
                 unsafe {
                     km::SetCapture(h);
                 }
@@ -193,7 +246,8 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let (x, y) = win::point_of(l);
                 let at = if is_vertical(h) { x } else { y };
                 let d = d0 + unscale(at - from, win::dpi(h));
-                with(h, |s| s.distance = d.max(0));
+                let total = total(h);
+                with(h, |s| s.move_to(d, total));
                 relayout(h);
             }
             LRESULT(0)
@@ -231,5 +285,18 @@ mod tests {
         assert_eq!(panes(true, 100, 300, 200), ((0, 0, 100, 200), (104, 0, 196, 200)));
         assert_eq!(panes(false, 50, 300, 200), ((0, 0, 300, 50), (0, 54, 300, 146)));
         assert_eq!(panes(true, 999, 300, 200), ((0, 0, 296, 200), (300, 0, 0, 200)), "the bar stays inside");
+    }
+
+    #[test]
+    fn the_second_pane_kept_as_the_split_is_sized() {
+        let mut s = Split { vertical: false, distance: 526, drag: None, collapsed: 0, second: true, keep: Some(210) };
+        let second = |s: &Split, h: i32| panes(false, s.at(h), 300, h).1 .3;
+        // the same numbers as phai-surface's own split
+        assert_eq!((second(&s, 740), second(&s, 600), second(&s, 1400)), (210, 210, 210));
+        assert_eq!((second(&s, 150), second(&s, 10), second(&s, 0)), (150 - BAR - MIN, 0, 0));
+        s.move_to(400, 600);
+        assert_eq!((s.at(600), second(&s, 740)), (400, 196));
+        s.second = false;
+        assert_eq!(s.at(900), 400, "the first pane keeps its size");
     }
 }

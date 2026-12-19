@@ -1472,7 +1472,8 @@ pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
         if let Some(r) = form.rect_live(area, prog.live(), &id) {
             if let Some(s) = prog.live_mut().splits.get_mut(&id) {
                 let at = if s.vertical { x } else { y };
-                s.distance = phai_surface::split::dragged(r, s, from, d0, at);
+                let d = phai_surface::split::dragged(r, s, from, d0, at);
+                s.move_to(d, if s.vertical { r.w } else { r.h });
             }
         }
         return true;
@@ -2127,7 +2128,12 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     if down && left {
         // a split container's bar: held, to drag
         if let Some(c) = form.split_at(area, prog.live(), x, y) {
-            if let Some(s) = prog.live().splits.get(c.id) {
+            let r = form.rect_live(area, prog.live(), c.id);
+            if let Some(s) = prog.live_mut().splits.get_mut(c.id) {
+                // from where the bar is now (the second pane kept: not where it was designed)
+                if let Some(r) = r {
+                    s.distance = s.at(if s.vertical { r.w } else { r.h });
+                }
                 let at = if s.vertical { x } else { y };
                 SPLIT_DRAG.with(|d| *d.borrow_mut() = Some((c.id.to_string(), at, s.distance)));
                 return true;

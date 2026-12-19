@@ -301,9 +301,11 @@ impl FrameUi {
         layout.add(tools, Item { bounds: Rect::new(4, 68, 218, 702), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let main = phai_ui::split::split(hwnd, CONTROL_MAIN, true, 740);
         win::set_css(main, "", "main");
+        phai_ui::props::fixed_panel(main, "panel2");
         layout.add(main, Item { bounds: Rect::new(230, 34, 1050, 740), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let center = phai_ui::split::split(hwnd, CONTROL_CENTER, false, 526);
         win::set_css(center, "", "center");
+        phai_ui::props::fixed_panel(center, "panel2");
         layout.add(center, Item { bounds: Rect::new(230, 34, 740, 740), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let docs = controls::tabs(hwnd, CONTROL_DOCS, font, &[t("Start")]);
         win::set_css(docs, "documents", "docs");

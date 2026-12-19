@@ -268,6 +268,10 @@ bounds = [320, 70, 70, 60]
         // a split container: its way, its bar and the controls in each pane
         assert!(code.contains("pub halves: phai_ui::ctl::SplitContainer,"));
         assert!(code.contains("form::set_split(halves, true, 148, &[\"orders\", \"folders\"], &[]);"), "{code}");
+        assert!(!code.contains("fixed_panel"), "the first pane keeps its size unless the form says");
+        let kept = FormFile::parse("format = 1\n[form]\nname = \"W\"\ntitle = \"W\"\nsize = [400, 300]\n[[control]]\nkind = \"split\"\nid = \"panes\"\nbounds = [0, 0, 400, 300]\nfixed_panel = \"panel2\"\n").expect("a form");
+        assert!(generate(&kept).contains("phai_ui::props::fixed_panel(panes, \"panel2\");"));
+        assert!(crate::codegen::generate(&kept, &crate::codegen::Options::default()).contains("phai_ui::props::fixed_panel(panes, \"panel2\");"), "Windows' too");
         assert!(code.contains("form::on(ui.halves.hwnd(), \"change\", call(&me, |e: &mut E, ui: &MainWindowUi| e.halves_moved(ui)));"), "{code}");
         assert!(code.contains("phai_ui::menu::menu_bar(hwnd, menus, chosen(&me));"), "the menu bar, drawn by Phai");
         assert!(code.contains("\"exit\" => e.exit(ui),"), "its item's method");

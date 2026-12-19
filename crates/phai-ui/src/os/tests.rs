@@ -340,6 +340,34 @@ fn a_split_made_shorter_by_docking_shortens_its_panes_controls() {
     assert_eq!(r("ok")[1] + r("ok")[3], 300 - 26 - 4, "anchored bottom: still 4 over the status bar");
 }
 
+/// FixedPanel = panel2: a pane of messages under the work keeps its height in a window made shorter or taller
+/// (Studio's Output on a small screen was left a few pixels, its buttons' words over their edges).
+#[test]
+fn a_split_s_second_pane_kept_as_the_window_is_sized() {
+    use crate::drawn::Program;
+    use phai_surface::Rect;
+    let (_win, area) = window();
+    let p = |x, y, w, h, anchor, dock| Place { x, y, w, h, anchor, dock, within: (400, 300), phone: "read" };
+    let split = form::control(area, "split", "panes", "", "", p(0, 0, 400, 300, "", "fill"));
+    form::control(area, "list", "work", "", "", p(0, 0, 400, 196, "all", "none"));
+    let go = form::control(area, "button", "go", "", "Go", p(4, 204, 80, 24, "left top", "none"));
+    form::set_split(split, false, 196, &["work"], &["go"]);
+    crate::os::props::fixed_panel(split, "panel2");
+    let mut os = crate::os::Os::new();
+    os.tick();
+    let f = *os.form();
+    let i = |id: &str| f.controls.iter().position(|c| c.id == id).unwrap();
+    for h in [300, 200, 900] {
+        let r = f.layout_live(Rect::new(0, 0, 400, h), os.live());
+        assert_eq!((r[i("work")].h, r[i("go")].y, r[i("go")].h), (h - 104, h - 96, 24), "in a window {h} tall");
+    }
+    // the bar dragged 20 up: the second pane keeps its new size from then on
+    crate::drawn::drag(&mut os, (200, 198), (200, 178), 2, false);
+    let r = f.layout_live(Rect::new(0, 0, 400, 200), os.live());
+    assert_eq!(r[i("work")].h, 200 - 124);
+    let _ = go;
+}
+
 /// Cards chosen by a click (Studio's Add Connection): a panel and a label the program hears a Click of are
 /// clicked as buttons (a label it does not hear stays words, and a click on it is the card's under it), and the
 /// card chosen takes other classes while shown (`set_class`), read back by `class()`, its look the theme's.

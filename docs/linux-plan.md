@@ -133,7 +133,7 @@ mod main_window_ui;
   (Windows ไม่ยอมให้ปิด); FormClosing ของหน้าต่างที่สอง; `paint`/`print`; ของ Grid - แก้เซลล์ในช่องเอง (ตอนนี้เป็นกล่องเหนือหน้าต่าง), แถบเลือกหน้า (หน้าเปลี่ยนได้จากโค้ด
   ยังไม่มีแถบให้กด), แถวท้าย/ผลรวม (footer), ช่องติ๊กและ combo ในเซลล์, กล่อง find ของมันเอง, เลื่อนซ้ายขวาเมื่อคอลัมน์กว้างเกิน,
   export_pdf/print_preview (รอรายงานบน Linux); ของ TreeView - BeforeExpand (ต้องมี event ที่มีอาร์กิวเมนต์บน Linux), ปุ่ม ← → เปิด
-  ปิดกิ่ง, ช่องติ๊ก, ลากวาง; ของ SplitContainer - เปลี่ยน Orientation ตอนรัน, FixedPanel; ของ toolbar - คำใบ้เมื่อชี้, เส้นคั่น, คำใต้ไอคอน (ToolbarText below), CheckedChanged; clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ; ยังไม่ได้รันบนเครื่อง Linux จริง
+  ปิดกิ่ง, ช่องติ๊ก, ลากวาง; ของ SplitContainer - เปลี่ยน Orientation ตอนรัน; ของ toolbar - คำใบ้เมื่อชี้, เส้นคั่น, คำใต้ไอคอน (ToolbarText below), CheckedChanged; clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ; ยังไม่ได้รันบนเครื่อง Linux จริง
   (Phai Desktop ใน VM); ตัวติดตั้ง Studio ยังไม่มี phai-ui-os และ phai-app (ใช้ได้จาก repository นี้)
 - phai-app ยังอยู่ใน phai-os (ใช้ phai-wayland, phai-display, phai-input ของ phai-os และ session อื่นกำลังแก้ win.rs อยู่):
   phai-ui-os ใช้ด้วย path แบบที่ phai-data ใช้ phai-ssh; ย้ายเข้า Studio เมื่อเจ้านายสั่ง

@@ -3940,7 +3940,7 @@ mod tests {
             }
         }
         let mut live = form.live();
-        let split = split::Split { vertical: true, distance: 100, designed: 100, first: vec!["find".into()], second: vec!["right".into()], collapsed: 0 };
+        let split = split::Split { vertical: true, distance: 100, designed: 100, first: vec!["find".into()], second: vec!["right".into()], collapsed: 0, keep: None };
         live.splits.insert("split".into(), split);
         let said = |live: &Live| {
             let mut p = Said(vec![]);

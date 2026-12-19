@@ -23,6 +23,19 @@ pub fn tab_strip(h: HWND, on: bool) {
     crate::os::form::with_ctl(h, |c| c.no_strip = !on);
 }
 
+/// FixedPanel of a split container: `panel2`, its second pane keeps its size as the window is sized and the first
+/// takes the change (a list of messages under the work, a pane at the right); else the first keeps its own.
+pub fn fixed_panel(h: HWND, which: &str) {
+    crate::os::ctl::with_split(h, |s| s.keep = (which == "panel2").then_some(0));
+    keep_second(h);
+}
+
+/// The kept second pane's size from where the bar is in the split as designed.
+pub(crate) fn keep_second(h: HWND) {
+    let Some((w, ht)) = crate::os::form::with_ctl(h, |c| (c.place.w, c.place.h)) else { return };
+    crate::os::ctl::with_split(h, |s| s.move_to(s.distance, if s.vertical { w } else { ht }));
+}
+
 /// WordWrap: off, a text area's long lines run on past its edge (cut there) instead of wrapping - a log, a build's
 /// output: its lines are found without measuring a letter, so 100,000 of them draw as quickly as ten.
 pub fn word_wrap(h: HWND, on: bool) {

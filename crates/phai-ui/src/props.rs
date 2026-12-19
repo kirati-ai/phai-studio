@@ -741,6 +741,12 @@ pub fn legend_docking(h: HWND, at: &str) {
     crate::chart::set_legend_docking(h, at);
 }
 
+/// FixedPanel of a split container: `panel2`, its second pane keeps its size as the window is sized and the first
+/// takes the change; else the first keeps its own.
+pub fn fixed_panel(h: HWND, which: &str) {
+    crate::split::set_fixed_second(h, which == "panel2");
+}
+
 /// SizeMode of a picture: `zoom`, `normal`, `stretch` or `center`.
 pub fn size_mode(h: HWND, mode: &str) {
     crate::picture::set_size_mode(h, mode);
@@ -759,7 +765,7 @@ pub const NAMES: &[(&str, char)] = &[
     ("size_mode", 't'), ("auto_size", 'b'), ("three_state", 'b'), ("indeterminate", 'b'), ("appearance", 't'),
     ("orientation", 't'), ("label_edit", 'b'), ("allow_drop", 'b'), ("chart_type", 't'), ("legend", 'b'), ("max_points", 'n'),
     ("sectors", 't'), ("speed_bins", 't'), ("calm", 't'), ("directions", 't'), ("heading", 't'),
-    ("wrap", 't'), ("markers", 'b'), ("legend_docking", 't'),
+    ("wrap", 't'), ("markers", 'b'), ("legend_docking", 't'), ("fixed_panel", 't'),
 ];
 
 /// One property by its `.phf` name and its value as words - `true`, `40`, `left` - as the
@@ -788,6 +794,7 @@ pub fn apply(h: HWND, name: &str, value: &str) {
         "text_align" => text_align(h, value),
         "glyph" => glyph(h, value),
         "border" => border(h, value),
+        "fixed_panel" => fixed_panel(h, value),
         "read_only" => read_only(h, yes),
         "max_length" => max_length(h, n),
         "placeholder" => placeholder(h, value),

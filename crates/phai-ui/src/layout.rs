@@ -178,6 +178,7 @@ impl Layout {
             let (b, r) = (self.items[si].1.bounds, rects[si]);
             let vertical = crate::split::is_vertical(*split);
             let (d1, d2) = crate::split::panes(vertical, *d0, b.w, b.h);
+            crate::split::measure(*split, if vertical { b.w } else { b.h });
             let (a1, a2) = crate::split::panes_now(*split, r.w, r.h);
             for (members, dp, ap) in [(first, d1, a1), (second, d2, a2)] {
                 for h in members {

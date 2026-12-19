@@ -8,7 +8,8 @@
 //! sizes larger than the split: the first pane's wins); the split narrower than its bar leaves both panes
 //! empty and nothing negative; a control named in a pane that the form does not have is passed by; one
 //! named in both panes takes the first; a split inside a split's pane follows its own after its pane is
-//! laid out (the form's order: an outer split comes first).
+//! laid out (the form's order: an outer split comes first); the second pane kept (FixedPanel) in a split too short
+//! for it: the first keeps its least, the second has the rest.
 
 use crate::{Painter, Rect, Theme};
 
@@ -32,6 +33,26 @@ pub struct Split {
     pub second: Vec<String>,
     /// Panel1Collapsed (1), Panel2Collapsed (2), or neither (0).
     pub collapsed: u8,
+    /// The second pane's size, kept as the split is sized while the first takes the change (FixedPanel =
+    /// Panel2); none: the first pane keeps `distance`.
+    pub keep: Option<i32>,
+}
+
+impl Split {
+    /// The first pane's size in a split `total` long.
+    pub fn at(&self, total: i32) -> i32 {
+        match self.keep {
+            Some(k) => total.saturating_sub(BAR).saturating_sub(k).max(MIN),
+            None => self.distance,
+        }
+    }
+    /// The bar put at `d` in a split `total` long: the kept pane's size is what that leaves it.
+    pub fn move_to(&mut self, d: i32, total: i32) {
+        self.distance = d;
+        if self.keep.is_some() {
+            self.keep = Some((total - BAR - d).max(0));
+        }
+    }
 }
 
 /// The two panes inside a split `w` by `h` with the bar at `distance` (relative to the split's corner): as
@@ -54,7 +75,7 @@ pub fn panes_now(r: Rect, s: &Split) -> (Rect, Rect) {
         1 => (none, all),
         2 => (all, none),
         _ => {
-            let (a, b) = panes(s.vertical, s.distance, r.w, r.h);
+            let (a, b) = panes(s.vertical, s.at(if s.vertical { r.w } else { r.h }), r.w, r.h);
             (Rect::new(r.x + a.x, r.y + a.y, a.w, a.h), Rect::new(r.x + b.x, r.y + b.y, b.w, b.h))
         }
     }
@@ -65,7 +86,7 @@ pub fn bar_rect(r: Rect, s: &Split) -> Option<Rect> {
     if s.collapsed != 0 {
         return None;
     }
-    let (_, b) = panes(s.vertical, s.distance, r.w, r.h);
+    let (_, b) = panes(s.vertical, s.at(if s.vertical { r.w } else { r.h }), r.w, r.h);
     Some(if s.vertical { Rect::new(r.x + b.x - BAR, r.y, BAR, r.h) } else { Rect::new(r.x, r.y + b.y - BAR, r.w, BAR) })
 }
 
@@ -129,6 +150,21 @@ mod tests {
         assert_eq!(bar_rect(r, &s), None);
         let s = Split { collapsed: 0, ..s };
         assert_eq!(bar_rect(r, &s), Some(Rect::new(110, 20, 4, 200)));
+    }
+
+    #[test]
+    fn the_second_pane_kept_as_the_split_is_sized() {
+        let mut s = Split { vertical: false, distance: 526, designed: 526, keep: Some(210), ..Default::default() };
+        let second = |s: &Split, h: i32| panes_now(Rect::new(0, 0, 300, h), s).1.h;
+        assert_eq!((s.at(740), second(&s, 740)), (526, 210), "as designed");
+        assert_eq!((second(&s, 600), second(&s, 1400)), (210, 210), "shorter or taller: the first takes the change");
+        assert_eq!(second(&s, 150), 150 - BAR - MIN, "too short for both: the first keeps its least");
+        assert_eq!((second(&s, 10), second(&s, 0)), (0, 0), "nothing negative");
+        s.move_to(400, 600);
+        assert_eq!((s.at(600), second(&s, 740)), (400, 196), "the bar moved: that size is kept from then on");
+        let mut first = Split { keep: None, ..s };
+        first.move_to(300, 600);
+        assert_eq!((first.at(900), first.keep), (300, None), "without it the first pane keeps its size");
     }
 
     #[test]

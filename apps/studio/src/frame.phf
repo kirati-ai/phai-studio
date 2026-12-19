@@ -49,6 +49,7 @@ id = "main"
 bounds = [230, 34, 1050, 740]
 anchor = "all"
 splitter_distance = 740
+fixed_panel = "panel2"
 
 [[control]]
 kind = "split"
@@ -57,6 +58,7 @@ bounds = [230, 34, 740, 740]
 anchor = "all"
 orientation = "horizontal"
 splitter_distance = 526
+fixed_panel = "panel2"
 
 [[control]]
 kind = "tabs"

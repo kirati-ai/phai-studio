@@ -286,8 +286,10 @@ impl FrameUi {
         form::set_columns(tools, &[(t("Toolbox"), 196)]);
         let main = form::control(area, "split", "main", "", "", Place { x: 230, y: 34, w: 1050, h: 740, anchor: "all", dock: "none", within: (1280, 800), phone: "read" });
         form::set_split(main, true, 740, &["center", "docs", "welcome", "surface", "code", "bottom_tabs", "errors_pane", "bottom", "found_pane"], &["side", "explorer_title", "explorer", "props_title", "props", "value_label", "value", "set", "choices", "said"]);
+        phai_ui::props::fixed_panel(main, "panel2");
         let center = form::control(area, "split", "center", "", "", Place { x: 230, y: 34, w: 740, h: 740, anchor: "all", dock: "none", within: (1280, 800), phone: "read" });
         form::set_split(center, false, 526, &["docs", "welcome", "surface", "code"], &["bottom_tabs", "errors_pane", "bottom", "found_pane"]);
+        phai_ui::props::fixed_panel(center, "panel2");
         let docs = form::control(area, "tabs", "docs", "documents", "", Place { x: 230, y: 34, w: 740, h: 32, anchor: "left top right", dock: "none", within: (1280, 800), phone: "read" });
         form::set_tabs(docs, area, &[t("Start")]);
         let welcome = form::control(area, "label", "welcome", "muted", t("Open a form or a file from Explorer, or File > Open."), Place { x: 250, y: 94, w: 700, h: 40, anchor: "left top right", dock: "none", within: (1280, 800), phone: "read" });

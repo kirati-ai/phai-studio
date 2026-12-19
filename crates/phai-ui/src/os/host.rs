@@ -1607,11 +1607,22 @@ impl crate::drawn::Program for Os {
     }
 }
 
+/// The app id every window of a program gives: its program file's name, as its desktop entry is named
+/// (`phai-studio` and phai-studio.desktop), so a desktop finds the program's icon and puts its
+/// windows together. A program that cannot know its file gives its form's name.
+fn program_id(exe: Option<&std::path::Path>, form: &str) -> String {
+    let file = exe.and_then(|e| e.file_name()).and_then(|f| f.to_str()).unwrap_or("");
+    // Linux says this of a program replaced while it runs
+    let file = file.strip_suffix(" (deleted)").unwrap_or(file);
+    let name = file.strip_suffix(".exe").unwrap_or(file);
+    let name = if name.is_empty() { form } else { name };
+    name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c.to_ascii_lowercase() } else { '-' }).collect()
+}
+
 /// Runs `os` as phai-app's window until it closes: the main window's or another's, its title the form's.
 fn run_window(os: &mut Os) -> Result<(), String> {
     let title = os.form.title.to_string();
-    let app_id: String = os.form.name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-    crate::drawn::run(&title, &app_id, os).map_err(|e| format!("{title}: {e}"))
+    crate::drawn::run(&title, &program_id(std::env::current_exe().ok().as_deref(), &os.form.name), os).map_err(|e| format!("{title}: {e}"))
 }
 
 /// `PHAI_PICTURE_WAIT=ms`: the program runs `ms` milliseconds of its own time before its picture, each timer
@@ -1743,5 +1754,15 @@ mod tests {
         let after = ctl("fill", "", [0, 0, 0, 0]);
         let got = places(&[&big, &after], (400, 300));
         assert_eq!(got[1].0, [0, 500, 400, 0]);
+    }
+
+    /// The app id is the program file's name, whatever form is open: its desktop entry's.
+    #[test]
+    fn a_program_s_windows_give_its_file_s_name() {
+        let id = |e: &str| program_id(Some(std::path::Path::new(e)), "frame");
+        assert_eq!(id("/opt/phai-studio/phai-studio"), "phai-studio");
+        assert_eq!(id("/opt/phai-studio/phai-studio (deleted)"), "phai-studio");
+        assert_eq!(id("My Shop.exe"), "my-shop");
+        assert_eq!((program_id(None, "Main Window"), program_id(None, "")), ("main-window".into(), String::new()));
     }
 }
