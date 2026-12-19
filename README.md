@@ -8,7 +8,7 @@ Design Windows programs in Rust by drag and drop · Thai first · free to use, i
 </p>
 
 <p align="center">
-<b>รุ่นล่าสุด / Latest: v0.2.28</b> (18 ธ.ค. 2569 · 2026-12-18)<br>
+<b>รุ่นล่าสุด / Latest: v0.2.29</b> (19 ธ.ค. 2569 · 2026-12-19)<br>
 <a href="https://github.com/kirati-ai/phai-studio/releases/latest">ดาวน์โหลด / Download</a> ·
 <a href="https://phai-studio.monrak.net">phai-studio.monrak.net</a> ·
 <a href="#whats-new">มีอะไรใหม่ / What's new</a>
@@ -48,9 +48,9 @@ runtime อื่น แสดงภาษาไทยถูกต้อง Phai
 
 1. ดาวน์โหลดจาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
    (Phai Studio build โปรแกรมด้วย Rust: เครื่องที่ยังไม่มี ตัวติดตั้งติดตั้ง Rust ให้ก่อน โดยดาวน์โหลดจาก rust-lang.org ตอนติดตั้ง):
-   - Windows: `PhaiStudio-0.2.28-setup.exe` ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ; Rust บน Windows ต้องใช้ตัว link
+   - Windows: `PhaiStudio-0.2.29-setup.exe` ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ; Rust บน Windows ต้องใช้ตัว link
      ของ Microsoft ถ้าเครื่องยังไม่มี ตัวติดตั้งติ๊ก "Microsoft C++ Build Tools" ไว้ให้ (ดาวน์โหลดจาก Microsoft เอง)
-   - Linux (x86-64, ARM64): `phai-studio-0.2.28-linux-x86_64.tar.gz` หรือ `phai-studio-0.2.28-linux-aarch64.tar.gz` แตกไฟล์แล้ว `sh install.sh`: ติดตั้ง Rust ก่อน
+   - Linux (x86-64, ARM64): `phai-studio-0.2.29-linux-x86_64.tar.gz` หรือ `phai-studio-0.2.29-linux-aarch64.tar.gz` แตกไฟล์แล้ว `sh install.sh`: ติดตั้ง Rust ก่อน
      (root: ของ distro เช่น `apk add rust cargo`, ไม่ใช่ root: rustup ในโฮมของเรา) แล้วจึงติดตั้ง Studio ลงเมนู
      ถอนด้วย `sh ~/.local/share/phai-studio/install.sh --uninstall`
 2. เปิด Phai Studio แล้วเลือก **ไฟล์ > โปรเจกต์ใหม่** ได้โปรแกรมที่ build ได้ทันที กด F5
@@ -97,9 +97,9 @@ your own machine, running on old hardware, depending on no one's service that co
 1. Download from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
    (Phai Studio builds your programs with Rust: on a computer without it, the installer installs Rust first,
    downloaded from rust-lang.org as it installs):
-   - Windows: `PhaiStudio-0.2.28-setup.exe`. It installs for you alone and needs no administrator. Rust on Windows
+   - Windows: `PhaiStudio-0.2.29-setup.exe`. It installs for you alone and needs no administrator. Rust on Windows
      needs Microsoft's linker: when it is missing, the setup ticks "Microsoft C++ Build Tools" (fetched from Microsoft).
-   - Linux (x86-64, ARM64): `phai-studio-0.2.28-linux-x86_64.tar.gz` or `phai-studio-0.2.28-linux-aarch64.tar.gz`. Unpack it and run `sh install.sh`: Rust first (as root
+   - Linux (x86-64, ARM64): `phai-studio-0.2.29-linux-x86_64.tar.gz` or `phai-studio-0.2.29-linux-aarch64.tar.gz`. Unpack it and run `sh install.sh`: Rust first (as root
      the distribution's, such as `apk add rust cargo`; otherwise rustup in your home), then Phai Studio and its menu
      entry. Remove it with `sh ~/.local/share/phai-studio/install.sh --uninstall`.
 2. Open Phai Studio, **File > New Project**: a program that builds as it is. Press F5.
@@ -130,6 +130,15 @@ button { border-radius: 10px; }
 <a id="whats-new"></a>
 
 ## มีอะไรใหม่ / What's new
+
+**v0.2.29** (2026-12-19)
+- หน้าต่างโปรเจกต์ใหม่: แม่แบบทุกตัวมีภาพของตัวเอง มีเส้นขอบและเงา เว็บไซต์ไผ่และเว็บฟอร์มไผ่ก็มีแล้ว และหัวข้อกลุ่มอ่านได้ในธีมมืด / New Project: every template has its own picture with a border and a shadow, Phai websites and web forms too, and the group headings can be read in a dark theme
+- เครื่องมือ > PHS Converter (เดิมชื่อ แปลงเว็บ PHP) ถ้าเครื่องยังไม่มี phs จะบอกที่ดาวน์โหลด / Tools > PHS Converter (it was Convert a PHP Site); without phs on the computer it says where to download it
+- บน Linux: แถว Output เต็มความสูง และโปรแกรมที่ทำด้วย Studio ขึ้นไอคอนและชื่อของตัวเองในแถบโปรแกรม / On Linux: the Output row has its full height, and programs made with Studio show their own icon and name in the dock
+- SplitContainer มี FixedPanel: เลือกได้ว่าช่องไหนคงขนาดเมื่อย่อขยายหน้าต่าง / SplitContainer has FixedPanel: choose which side keeps its size as the window is resized
+- รหัสผ่านของการเชื่อมต่อฐานข้อมูลที่บันทึกไว้ ถูกผนึกด้วยที่เก็บความลับของระบบ ทั้ง Windows และ Linux / Passwords of saved database connections are sealed by the system's keeper of secrets, on Windows and Linux
+- phai-image และ phai-gzip อ่านรูปและไฟล์บีบอัดเร็วขึ้น และเขียน Brotli ได้ / phai-image and phai-gzip read pictures and compressed files faster, and write Brotli
+- ใบอนุญาตไผ่ 1.1: ใช้ฟรี อ่านและเรียนจากซอร์สได้ การแก้ตัว Studio แล้ว build แจกต้องได้รับอนุญาต ส่วนโปรแกรมที่สร้างด้วย Studio เป็นของคนสร้างเหมือนเดิม / Phai License 1.1: free to use, the source open to read and learn from; building and giving out a changed Studio needs permission, and what you make with Studio is yours as before
 
 **v0.2.28** (2026-12-18)
 - สตูดิโอไผ่ทำงานบน Linux: หน้าต่างหลัก ตัวออกแบบฟอร์ม ตัวแก้โค้ด และหน้าต่างทั้งหมดเป็นฟอร์มเดียวกันทั้ง Windows และ Linux / Phai Studio on Linux: the main window, the Form Designer, the code editor and every window are the same forms on Windows and Linux

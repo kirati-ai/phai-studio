@@ -1385,7 +1385,7 @@ dependencies = [
 
 [[package]]
 name = "phai-av1"
-version = "0.2.28"
+version = "0.2.29"
 
 [[package]]
 name = "phai-bluetooth"
@@ -1393,11 +1393,11 @@ version = "1.0.0"
 
 [[package]]
 name = "phai-chart"
-version = "0.2.28"
+version = "0.2.29"
 
 [[package]]
 name = "phai-counter"
-version = "0.2.28"
+version = "0.2.29"
 
 [[package]]
 name = "phai-crypto"
@@ -1405,7 +1405,7 @@ version = "1.0.0"
 
 [[package]]
 name = "phai-data"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "base64",
  "hmac 0.12.1",
@@ -1429,7 +1429,7 @@ version = "1.0.0"
 
 [[package]]
 name = "phai-debug"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "iced-x86",
  "windows",
@@ -1437,7 +1437,7 @@ dependencies = [
 
 [[package]]
 name = "phai-design"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-form",
 ]
@@ -1486,7 +1486,7 @@ version = "1.0.0"
 
 [[package]]
 name = "phai-editor"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-surface",
  "phai-ui",
@@ -1501,7 +1501,7 @@ version = "1.0.0"
 
 [[package]]
 name = "phai-form"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-chart",
  "phai-surface",
@@ -1517,7 +1517,7 @@ version = "1.0.0"
 
 [[package]]
 name = "phai-gallery"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-ui",
  "windows",
@@ -1525,7 +1525,7 @@ dependencies = [
 
 [[package]]
 name = "phai-gpu"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "bytemuck",
  "wgpu",
@@ -1533,26 +1533,29 @@ dependencies = [
 
 [[package]]
 name = "phai-gzip"
-version = "0.2.28"
+version = "0.1.0"
 
 [[package]]
 name = "phai-hevc"
-version = "0.2.28"
+version = "0.2.29"
 
 [[package]]
 name = "phai-http"
 version = "1.0.0"
+dependencies = [
+ "phai-gzip",
+]
 
 [[package]]
 name = "phai-icon"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-image",
 ]
 
 [[package]]
 name = "phai-image"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-av1",
  "phai-gzip",
@@ -1614,7 +1617,7 @@ dependencies = [
 
 [[package]]
 name = "phai-pack"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-gzip",
 ]
@@ -1639,7 +1642,7 @@ version = "1.0.0"
 
 [[package]]
 name = "phai-sample"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-ui",
  "windows",
@@ -1655,7 +1658,7 @@ dependencies = [
 
 [[package]]
 name = "phai-setup"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-pack",
  "phai-ui",
@@ -1693,7 +1696,7 @@ dependencies = [
 
 [[package]]
 name = "phai-studio"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-data",
  "phai-debug",
@@ -1715,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "phai-surface"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-chart",
  "phai-gpu",
@@ -1730,13 +1733,14 @@ version = "1.0.0"
 
 [[package]]
 name = "phai-theme"
-version = "0.2.28"
+version = "0.2.29"
 
 [[package]]
 name = "phai-tls"
 version = "1.0.0"
 dependencies = [
  "phai-crypto",
+ "phai-gzip",
 ]
 
 [[package]]
@@ -1749,7 +1753,7 @@ dependencies = [
 
 [[package]]
 name = "phai-ui"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-chart",
  "phai-counter",
@@ -1770,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "phai-ui-os"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-surface",
  "phai-ui",
@@ -1778,7 +1782,7 @@ dependencies = [
 
 [[package]]
 name = "phai-update"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-crypto",
  "phai-ui",
@@ -1796,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "phai-web"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "js-sys",
  "phai-chart",
@@ -1806,7 +1810,7 @@ dependencies = [
 
 [[package]]
 name = "phai-webapp"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "phai-ui",
  "windows",
@@ -1814,7 +1818,7 @@ dependencies = [
 
 [[package]]
 name = "phai-webview"
-version = "0.2.28"
+version = "0.2.29"
 
 [[package]]
 name = "phai-wifi"

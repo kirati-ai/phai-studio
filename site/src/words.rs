@@ -254,6 +254,15 @@ pub static TH: Words = Words {
     hist_h: "มีอะไรใหม่",
     hist_sub: "ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href=\"https://github.com/kirati-ai/phai-studio/commits/main\" rel=\"noopener\">ประวัติบน GitHub</a>)",
     hist: &[
+        ("0.2.29", "19 ธ.ค. 2569", &[
+            "หน้าต่างโปรเจกต์ใหม่: แม่แบบทุกตัวมีภาพของตัวเอง มีเส้นขอบและเงา เว็บไซต์ไผ่และเว็บฟอร์มไผ่ก็มีแล้ว และหัวข้อกลุ่มอ่านได้ในธีมมืด",
+            "เครื่องมือ &gt; PHS Converter (เดิมชื่อ แปลงเว็บ PHP) ถ้าเครื่องยังไม่มี phs จะบอกที่ดาวน์โหลด",
+            "บน Linux: แถว Output เต็มความสูง และโปรแกรมที่ทำด้วย Studio ขึ้นไอคอนและชื่อของตัวเองในแถบโปรแกรม",
+            "SplitContainer มี FixedPanel: เลือกได้ว่าช่องไหนคงขนาดเมื่อย่อขยายหน้าต่าง",
+            "รหัสผ่านของการเชื่อมต่อฐานข้อมูลที่บันทึกไว้ ถูกผนึกด้วยที่เก็บความลับของระบบ ทั้ง Windows และ Linux",
+            "phai-image และ phai-gzip อ่านรูปและไฟล์บีบอัดเร็วขึ้น และเขียน Brotli ได้",
+            "ใบอนุญาตไผ่ 1.1: ใช้ฟรี อ่านและเรียนจากซอร์สได้ การแก้ตัว Studio แล้ว build แจกต้องได้รับอนุญาต ส่วนโปรแกรมที่สร้างด้วย Studio เป็นของคนสร้างเหมือนเดิม",
+        ]),
         ("0.2.28", "18 ธ.ค. 2569", &[
             "สตูดิโอไผ่ทำงานบน Linux: หน้าต่างหลัก ตัวออกแบบฟอร์ม กล่องเครื่องมือที่ลากลงฟอร์มได้ ตัวแก้โค้ด แผงล่าง (Error List, Output, Find Results) และหน้าต่างเล็กทั้งหมด (Options, New Project, Search, Git Changes, Manage Crates, Keyboard Shortcuts, About) เป็นฟอร์มที่ออกแบบใน Studio ตัวเดียวกันทั้ง Windows และ Linux",
             "ดาวน์โหลดสำหรับ Linux (x86-64 และ ARM64) ไฟล์เดียวต่อระบบ ตัวติดตั้งทั้ง Windows และ Linux ติดตั้ง Rust ให้ก่อนเมื่อเครื่องยังไม่มี (ดาวน์โหลดจาก rust-lang.org ตอนติดตั้ง) แล้วจึงติดตั้ง Studio · Build > Build for All Platforms",
@@ -612,6 +621,15 @@ pub static EN: Words = Words {
     hist_h: "What's new",
     hist_sub: "The main features each release added (every change is in the <a href=\"https://github.com/kirati-ai/phai-studio/commits/main\" rel=\"noopener\">history on GitHub</a>)",
     hist: &[
+        ("0.2.29", "19 Dec 2026", &[
+            "New Project: every template has its own picture with a border and a shadow, Phai websites and web forms too, and the group headings can be read in a dark theme.",
+            "Tools &gt; PHS Converter (it was Convert a PHP Site); without phs on the computer it says where to download it.",
+            "On Linux: the Output row has its full height, and programs made with Studio show their own icon and name in the dock.",
+            "SplitContainer has FixedPanel: choose which side keeps its size as the window is resized.",
+            "Passwords of saved database connections are sealed by the system's keeper of secrets, on Windows and Linux.",
+            "phai-image and phai-gzip read pictures and compressed files faster, and write Brotli.",
+            "Phai License 1.1: free to use, the source open to read and learn from; building and giving out a changed Studio needs permission, and what you make with Studio is yours as before.",
+        ]),
         ("0.2.28", "18 Dec 2026", &[
             "Phai Studio on Linux: the main window, the Form Designer, the Toolbox dragged onto a form, the code editor, the bottom panel (Error List, Output, Find Results) and every small window (Options, New Project, Search, Git Changes, Manage Crates, Keyboard Shortcuts, About) are forms designed in Studio, the same on Windows and Linux.",
             "Downloads for Linux (x86-64 and ARM64), one file per system; on both Windows and Linux the installer installs Rust first when it is missing (fetched from rust-lang.org as it installs), then Studio · Build > Build for All Platforms.",
