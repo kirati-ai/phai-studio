@@ -19,6 +19,17 @@ permissions:
   contents: write
 
 jobs:
+  # The Linux downloads (x86-64 and ARM64), made on GitHub as the Windows installer is.
+  linux:
+    uses: ./.github/workflows/linux-program.yml
+    with:
+      package: phai-studio
+      siblings: phai-sql phai-os
+      locked: true
+      pack: cargo run --release --locked -p phai-setup --example make_linux_package -- $ARCH
+    secrets:
+      PHAI_OS_KEY: ${{ secrets.PHAI_OS_KEY }}
+
   build:
     runs-on: windows-latest
     env:

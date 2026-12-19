@@ -1,0 +1,128 @@
+# Builds a Phai program for Linux (x86-64 and ARM64) on GitHub's machines: one static file each (musl, linked
+# by Rust's own rust-lld), packed as a .tar.gz, and on a tag `v*` attached to the GitHub Release. The one way
+# for every Phai repository: Phai Studio's own release.yml calls it, and another repository does with
+#
+#   jobs:
+#     linux:
+#       permissions: { contents: write }
+#       uses: kirati-ai/phai-studio/.github/workflows/linux-program.yml@main
+#       with: { package: phai-dbstudio, siblings: "phai-studio phai-sql phai-os" }
+#       secrets: { PHAI_OS_KEY: "${{ secrets.PHAI_OS_KEY }}" }
+#
+# The repositories a program reads by path (../phai-studio ...) are put beside it, as they are on the owner's
+# machine. phai-os is private: it needs PHAI_OS_KEY, a read-only deploy key of phai-os, in the calling repository.
+# The machine is Windows because Studio's packers read Windows' crates; the build crosses to Linux, as it does here.
+#
+# What if: the release is not made yet, or the Windows job makes it at the same moment (looked at again, then
+# uploaded); one machine's build fails (the other goes on); a program needs a C compiler (it stops and says so:
+# nothing of C is in a static Phai program).
+
+name: Linux program
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: The Cargo package to build
+        type: string
+        required: true
+      bin:
+        description: The program's file name (the package's name when not given)
+        type: string
+        default: ""
+      siblings:
+        description: The repositories of kirati-ai it reads by path, spaces between (phai-studio phai-sql phai-os)
+        type: string
+        default: ""
+      locked:
+        description: Build with --locked (a program that reads Phai Studio by path cannot, Studio's version moves on)
+        type: boolean
+        default: false
+      pack:
+        description: A command that packs the program into dist/, $ARCH the machine (the program, LICENSE and NOTICE in a .tar.gz when not given)
+        type: string
+        default: ""
+    secrets:
+      PHAI_OS_KEY:
+        required: false
+
+jobs:
+  build:
+    name: Linux ${{ matrix.arch }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    defaults:
+      run:
+        shell: bash
+        working-directory: phai/${{ github.event.repository.name }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+      PACKAGE: ${{ inputs.package }}
+      BIN: ${{ inputs.bin || inputs.package }}
+      LOCKED: ${{ inputs.locked && '--locked' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: phai/${{ github.event.repository.name }}
+      - uses: actions/checkout@v4
+        if: contains(inputs.siblings, 'phai-studio')
+        with:
+          repository: kirati-ai/phai-studio
+          path: phai/phai-studio
+      - uses: actions/checkout@v4
+        if: contains(inputs.siblings, 'phai-sql')
+        with:
+          repository: kirati-ai/phai-sql
+          path: phai/phai-sql
+      - uses: actions/checkout@v4
+        if: contains(inputs.siblings, 'phai-os')
+        with:
+          repository: kirati-ai/phai-os
+          ssh-key: ${{ secrets.PHAI_OS_KEY }}
+          path: phai/phai-os
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$TARGET"
+
+      - name: Build
+        run: cargo build --release $LOCKED -p "$PACKAGE" --target "$TARGET" --config "target.$TARGET.linker=\"rust-lld\""
+
+      - name: Pack
+        env:
+          PACK: ${{ inputs.pack }}
+        run: |
+          mkdir -p dist
+          if [ -n "$PACK" ]; then
+            eval "$PACK"
+          else
+            version=$(cargo pkgid -p "$PACKAGE" | sed 's/.*[#@]//')
+            top="$BIN-$version"
+            mkdir -p "out-linux/$top"
+            cp "target/$TARGET/release/$BIN" "out-linux/$top/"
+            for f in LICENSE NOTICE README.md; do if [ -f "$f" ]; then cp "$f" "out-linux/$top/"; fi; done
+            # Windows keeps no "may be run" mark on a file: it is written into the archive
+            tar --mode='u=rwX,go=rX,a+x' -C out-linux -czf "dist/$BIN-$version-linux-$ARCH.tar.gz" "$top"
+          fi
+          sha256sum dist/*.tar.gz
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.BIN }}-linux-${{ matrix.arch }}
+          path: phai/${{ github.event.repository.name }}/dist/*.tar.gz
+
+      - name: Attach it to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "Built from source by GitHub Actions." || gh release view "$tag" >/dev/null
+          gh release upload "$tag" dist/*.tar.gz --clobber
