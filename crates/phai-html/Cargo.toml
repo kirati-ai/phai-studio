@@ -1,0 +1,21 @@
+[package]
+name = "phai-html"
+version = "0.1.0"
+edition = "2021"
+publish = false
+# Its own workspace (below): the one Phai License 1.1 of Studio, by path.
+license-file = "../../LICENSE"
+authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
+description = "Phai's own HTML parser, written from the WHATWG HTML and Encoding Standards: bytes or text in, a tree out (the crate's own, or any DOM through the TreeSink trait), and HTML written back"
+
+[lib]
+path = "src/lib.rs"
+
+# Its own workspace: built and tested alone (`cargo test --offline` in this folder).
+[workspace]
+
+[dependencies]
+
+# Thousands of test documents, each cut many ways: unoptimized they pass 10 s.
+[profile.dev]
+opt-level = 1

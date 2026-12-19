@@ -1,0 +1,35 @@
+# web-platform-tests encoding/iso-2022-jp-decoder.any.js (BSD-3-Clause): bytes, then the text's code points
+1b 24	fffd 24
+1b 24 50	fffd 24 50
+1b 28 42 50	50
+1b 28 42 1b 28 42 50	fffd 50
+50 1b 28 42 50	50 50
+5c 5d 7e	5c 5d 7e
+0d 0e 0f 10	d fffd fffd 10
+1b 28 4a 5c 5d 7e	a5 5d 203e
+1b 28 4a 0d 0e 0f 10	d fffd fffd 10
+1b 28 4a 1b 1b 28 49 50	fffd ff90
+1b 28 49 50	ff90
+1b 28 49 1b 24 40 50 50	fffd 4f69
+1b 28 49 1b 50	fffd ff90
+1b 28 49 1b 24 50	fffd ff64 ff90
+1b 28 49 50 1b 28 49 50	ff90 ff90
+1b 28 49 0d 0e 0f 10	fffd fffd fffd fffd
+1b 24 40 50 50	4f69
+1b 24 42 50 50	4f69
+1b 24 42 1b 50 50	fffd 4f69
+1b 24 40 1b 24 40	fffd
+1b 24 40 1b 24 40 50 50	fffd 4f69
+1b 24 40 1b 24 42 50 50	fffd 4f69
+1b 24 40 1b 24 50 50	fffd 3070 fffd
+1b 24 40 50 1b 24 40 50 50	fffd 4f69
+1b 24 40 20 50	fffd fffd
+1b 24 40 50 20	fffd
+50 1b	50 fffd
+50 1b 24	50 fffd 24
+50 1b 50	50 fffd 50
+50 1b 28 42	50
+50 1b 28 4a	50
+50 1b 28 49	50
+50 1b 24 40	50
+50 1b 24 42	50
