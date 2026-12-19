@@ -27,9 +27,18 @@ struct Table {
     bits: u32,
     fast: Vec<u32>,
     sub: Vec<u32>,
+    /// For the literal/length code: two literals at once where both codes fit in `PAIR_BITS`
+    /// bits (`first | second << 8 | both lengths << 16`), else 0. Empty for other codes.
+    pair: Vec<u32>,
 }
 
 const SUB: u32 = 1 << 31;
+/// The bits the pairs of literals are looked up by: two codes of up to 12 bits together (most
+/// literal codes of data that does not shrink much are 8 or 9 bits long).
+const PAIR_BITS: u32 = 12;
+/// The pairs table (4096 entries) is made once a block has decoded this many literals one by one:
+/// a small block never pays for it.
+const PAIRS_AFTER: u32 = 2048;
 
 /// Each byte with its bits in the other order (a code is read low bit first).
 static REV8: [u8; 256] = {
@@ -44,10 +53,11 @@ static REV8: [u8; 256] = {
 
 impl Table {
     fn new() -> Table {
-        Table { bits: 0, fast: Vec::new(), sub: Vec::new() }
+        Table { bits: 0, fast: Vec::new(), sub: Vec::new(), pair: Vec::new() }
     }
 
     fn build(&mut self, lengths: &[u8]) -> Result<(), Error> {
+        self.pair.clear();
         self.sub.clear();
         let mut count = [0u16; 16];
         for &l in lengths {
@@ -121,6 +131,29 @@ impl Table {
             }
         }
         Ok(())
+    }
+
+    /// The pairs of literals (`pair`), from the first level as built: a literal of length `l1`
+    /// whose following bits begin a literal of length at most `PAIR_BITS - l1` (whose entry the
+    /// first level repeats for every value of the bits above it, so the bits the index does not
+    /// have do not matter); a code longer than the first level makes no pair.
+    fn build_pairs(&mut self) {
+        let mask = (1usize << self.bits) - 1;
+        self.pair.clear();
+        self.pair.resize(1 << PAIR_BITS, 0);
+        for i in 0..1usize << PAIR_BITS {
+            let e1 = self.fast[i & mask];
+            let (s1, l1) = (e1 >> 4, e1 & 15);
+            if e1 == 0 || e1 & SUB != 0 || s1 >= 256 || l1 >= PAIR_BITS {
+                continue;
+            }
+            let e2 = self.fast[(i >> l1) & mask];
+            let (s2, l2) = (e2 >> 4, e2 & 15);
+            if e2 == 0 || e2 & SUB != 0 || s2 >= 256 || l2 > PAIR_BITS - l1 {
+                continue;
+            }
+            self.pair[i] = s1 | s2 << 8 | (l1 + l2) << 16;
+        }
     }
 
     /// (symbol, code length) from the next bits, the first one lowest.
@@ -544,6 +577,8 @@ pub struct InflateReader<R> {
     whole: bool,
     /// `lit` and `dist` hold the fixed codes (3.2.6): a fixed block after one needs no new tables.
     fixed: bool,
+    /// Literals this block has decoded one by one, until its pairs table is made (`PAIRS_AFTER`).
+    singles: u32,
     failed: Option<Error>,
     /// Blocks seen of each kind (stored, fixed, dynamic), for the tests.
     #[cfg(test)]
@@ -577,6 +612,7 @@ impl<R: Read> InflateReader<R> {
             clh: Table::new(),
             whole: false,
             fixed: false,
+            singles: 0,
             failed: None,
             #[cfg(test)]
             kinds: [0; 3],
@@ -717,11 +753,13 @@ impl<R: Read> InflateReader<R> {
                     self.dist.build(&[5u8; 30])?;
                     self.fixed = true;
                 }
+                self.singles = 0;
                 self.state = State::Codes;
             }
             2 => {
                 self.fixed = false;
                 self.dynamic()?;
+                self.singles = 0;
                 self.state = State::Codes;
             }
             _ => return Err(Error::Bad("block type 3")),
@@ -826,9 +864,10 @@ impl<R: Read> InflateReader<R> {
 
     /// Literals and matches of a Huffman block, until the buffer is nearly full or the block ends.
     fn codes(&mut self) -> Result<(), Error> {
-        let Self { inp, out, len, origin, limit, floor, lit, dist, .. } = self;
+        let Self { inp, out, len, origin, limit, floor, lit, dist, singles, .. } = self;
         let mut end_of_block = false;
-        while *len + MAX_STEP <= out.len() {
+        let mut pairs = !lit.pair.is_empty();
+        'outer: while *len + MAX_STEP <= out.len() {
             if inp.low(8) {
                 // near the end of what has come: one symbol (at most 48 bits) is taken whole or
                 // not at all, so a source with nothing yet leaves the block where it was
@@ -851,27 +890,60 @@ impl<R: Read> InflateReader<R> {
                 }
                 continue;
             }
-            // the fast way: 8 bytes in the buffer, so after one refill the bit buffer holds 56 bits
-            // and a whole symbol (at most 48) needs no more checks; up to two more literals are
-            // taken from the same bits
+            // the fast way: 8 bytes in the buffer, so after one refill the bit buffer holds 56 bits;
+            // literals (two at a time where both codes fit in the first level) while 15 bits are
+            // left for the next code; a length goes on only with 48 bits for it and its distance,
+            // else the bits are loaded again first
             inp.refill_fast();
-            let (mut sym, mut l) = lit.decode(inp.bitbuf)?;
-            let mut more = 2;
-            while sym < 256 {
-                if origin.wrapping_add(*len as u64) >= *limit {
-                    return Err(Error::TooBig);
+            // how many literals may come before a check: the room before the buffer is full and
+            // before the limit
+            let so_far = origin.wrapping_add(*len as u64);
+            let cap = (out.len() - MAX_STEP - *len + 1) as u64;
+            let mut room = if so_far >= *limit { 0 } else { (*limit - so_far).min(cap) as usize };
+            let (sym, l) = loop {
+                if pairs && room >= 2 {
+                    let p = lit.pair[(inp.bitbuf & ((1 << PAIR_BITS) - 1)) as usize];
+                    if p != 0 {
+                        out[*len..*len + 2].copy_from_slice(&(p as u16).to_le_bytes());
+                        *len += 2;
+                        room -= 2;
+                        let n = (p >> 16) & 31;
+                        inp.bitbuf >>= n;
+                        inp.nbits -= n;
+                        if inp.nbits < 15 {
+                            continue 'outer;
+                        }
+                        continue;
+                    }
+                }
+                let (sym, l) = lit.decode(inp.bitbuf)?;
+                if sym >= 256 {
+                    break (sym, l);
+                }
+                if room == 0 {
+                    if origin.wrapping_add(*len as u64) >= *limit {
+                        return Err(Error::TooBig);
+                    }
+                    // the buffer is full
+                    continue 'outer;
+                }
+                out[*len] = sym as u8;
+                *len += 1;
+                room -= 1;
+                if !pairs {
+                    *singles += 1;
+                    if *singles == PAIRS_AFTER {
+                        lit.build_pairs();
+                        pairs = true;
+                    }
                 }
                 inp.bitbuf >>= l;
                 inp.nbits -= l;
-                out[*len] = sym as u8;
-                *len += 1;
-                if more == 0 || inp.nbits < 48 || *len + MAX_STEP > out.len() {
-                    break;
+                if inp.nbits < 15 {
+                    continue 'outer;
                 }
-                more -= 1;
-                (sym, l) = lit.decode(inp.bitbuf)?;
-            }
-            if sym < 256 {
+            };
+            if inp.nbits < 48 {
                 continue;
             }
             inp.bitbuf >>= l;

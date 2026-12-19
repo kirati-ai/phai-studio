@@ -633,6 +633,40 @@ fn the_word_transforms_are_appendix_bs() {
 }
 
 #[test]
+fn blocks_of_literals_two_at_a_time() {
+    // data that does not match itself and whose codes are of many lengths (3 to 13 bits): long
+    // blocks of literals, decoded two at a time once a block has enough of them; every length of
+    // limit around the end, and pieces of every size, give the same bytes
+    let mut next = lcg(21);
+    let mut data = Vec::new();
+    while data.len() < 300_000 {
+        // a skewed alphabet: symbol k about half as often as k - 1
+        let x = next() as u32;
+        data.push((x | 0x8000_0000).trailing_zeros() as u8 * 7 + (x >> 24 & 3) as u8);
+    }
+    let z = deflate_level(&data, 6);
+    for limit in [data.len(), data.len() + 1, data.len() + 5000] {
+        assert!(inflate(&z, limit).unwrap().0 == data, "limit {limit}");
+    }
+    for short in [1, 2, 3, 1000] {
+        assert_eq!(inflate(&z, data.len() - short), Err(Error::TooBig), "{short} short");
+        let mut r = InflateReader::with_limit(&z[..], (data.len() - short) as u64);
+        assert!(r.read_to_end(&mut Vec::new()).is_err(), "{short} short, reader");
+    }
+    for step in [1, 7, 4096, 70_000] {
+        let (mut r, mut out, mut buf) = (InflateReader::new(&z[..]), Vec::new(), vec![0u8; step]);
+        loop {
+            let n = r.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+        }
+        assert!(out == data, "pieces of {step}");
+    }
+}
+
+#[test]
 fn inflate_into_one_buffer_keeps_its_limit_and_its_bytes() {
     // inflate() decodes straight into the buffer it gives back: as the reader does, at every size
     // around its steps (64 KiB reserved at least, 256 KiB cleared at a time, then doubling), for
